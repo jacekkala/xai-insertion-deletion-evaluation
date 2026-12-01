@@ -1,0 +1,31 @@
+experiment:
+  name: sensitivity_v1
+  seed: 42
+
+dataset:
+  name: imagenette
+  split: val
+  n_images: 100
+  correct_predictions_only: true
+  min_confidence: 0.5
+
+model:
+  architecture: resnet50
+  weights: imagenet
+
+xai:
+  methods:
+    - gradcam
+
+perturbation:
+  strategies:
+    - morph_lama
+
+evaluation:
+  steps: 21
+
+sensitivity:
+  dilation_kernels: [3, 7, 11, 15]
+  evaluation_steps: [11, 21, 51, 101]
+  lambda_values: [0.1, 0.5, 1.0, 2.0]
+  seeds: [42, 123, 2026, 7]

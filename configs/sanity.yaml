@@ -1,0 +1,49 @@
+experiment:
+  name: sanity_v1
+  seed: 42
+
+dataset:
+  name: imagenette
+  split: val
+  n_images: 100
+  correct_predictions_only: true
+  min_confidence: 0.5
+
+model:
+  architecture: resnet50
+  weights: imagenet
+
+xai:
+  methods:
+    - gradcam
+    - gradcam_pp
+    - scorecam
+    - random_cam
+
+perturbation:
+  strategies:
+    - zeros
+    - blur
+    - raw_lama
+    - morph_lama
+
+evaluation:
+  steps: 21
+  use_effective_mask_ratio: true
+
+metrics:
+  insertion_auc: true
+  deletion_auc: true
+  oa: true
+  delta_tv: true
+  spfs: true
+  ood: false
+  residual_confidence: false
+
+spfs:
+  lambda: 1.0
+
+morph_lama:
+  closing_kernel: 9
+  dilation_kernel: 11
+  pre_blur: true
