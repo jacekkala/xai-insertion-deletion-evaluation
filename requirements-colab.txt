@@ -1,5 +1,6 @@
 # Colab already provides: torch, torchvision, numpy, matplotlib, PIL, tqdm
 # Install only missing packages
+Pillow==11.3.0
 grad-cam>=1.4.0
 simple-lama-inpainting>=0.1.0
 scikit-image>=0.21.0
