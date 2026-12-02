@@ -11,8 +11,13 @@ def build_imagenette_dataset(
     split: str = "val",
     n_images: int | None = None,
 ) -> list[tuple[str, int, str]]:
-    """Return list of (image_path, imagenet_class_idx, class_name)."""
-    entries = []
+    """Return list of (image_path, imagenet_class_idx, class_name).
+
+    When n_images is set, uses stratified sampling: takes n_images // 10
+    images from each of the 10 classes (rounded down), then fills any
+    remainder from the first classes alphabetically.
+    """
+    per_class: dict[str, list[tuple[str, int, str]]] = {}
     split_dir = os.path.join(root, split)
     for folder_name, imagenet_idx in IMAGENETTE_TO_IMAGENET.items():
         folder_path = os.path.join(split_dir, folder_name)
@@ -20,10 +25,20 @@ def build_imagenette_dataset(
             continue
         class_name = IMAGENETTE_NAMES[folder_name]
         jpgs = sorted(glob.glob(os.path.join(folder_path, "*.JPEG")))
-        for path in jpgs:
-            entries.append((path, imagenet_idx, class_name))
-    if n_images is not None:
-        entries = entries[:n_images]
+        per_class[folder_name] = [(p, imagenet_idx, class_name) for p in jpgs]
+
+    if n_images is None:
+        entries = [item for cls in per_class.values() for item in cls]
+        return entries
+ 
+    n_classes = len(per_class)
+    base = n_images // n_classes
+    remainder = n_images % n_classes
+
+    entries = []
+    for i, (folder_name, items) in enumerate(per_class.items()):
+        quota = base + (1 if i < remainder else 0)
+        entries.extend(items[:quota])
     return entries
 
 
