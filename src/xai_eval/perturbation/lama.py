@@ -20,6 +20,8 @@ def perturb(
         pil_mask = Image.fromarray(mask)
         result = lama_model(pil_img, pil_mask)
         return np.array(result.resize((image_size, image_size))).astype(np.uint8)
-    except Exception:
-        from .blur import perturb as blur_perturb
-        return blur_perturb(image, mask)
+    except Exception as e:
+        raise RuntimeError(
+            f"LaMa inpainting failed for mask ratio "
+            f"{float((mask > 0).mean()):.4f}"
+        ) from e
