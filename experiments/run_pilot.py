@@ -87,13 +87,23 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     preprocess = get_preprocess()
     logger.info("Model loaded")
 
-    try:
-        from simple_lama_inpainting import SimpleLama
-        lama_model = SimpleLama(device=device)
-        logger.info("LaMa loaded")
-    except Exception as e:
-        logger.warning(f"LaMa not available: {e}. LaMa strategies fall back to blur.")
-        lama_model = None
+    lama_required = any(
+        s in {"raw_lama", "morph_lama"}
+        for s in cfg["perturbation"]["strategies"]
+    )
+
+    lama_model = None
+
+    if lama_required:
+        try:
+            from simple_lama_inpainting import SimpleLama
+            lama_model = SimpleLama(device=device)
+            logger.info("LaMa loaded successfully")
+        except Exception as e:
+            raise RuntimeError(
+                "LaMa is required by the configured perturbation strategies "
+                "but failed to initialize. Experiment aborted."
+            ) from e
 
     dataset = build_imagenette_dataset(
         root=data_root,
