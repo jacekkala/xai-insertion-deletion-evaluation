@@ -23,73 +23,83 @@ def compute_curves(
     image: np.ndarray,
     saliency: np.ndarray,
     perturb_fn: Callable,
+    mask_fn: Callable,
     get_confidence_fn: Callable,
     class_idx: int,
     n_steps: int = 21,
-    use_morph_mask: bool = False,
-    morph_kwargs: dict | None = None,
-    strategy: str = "generic",
+    insertion_background: np.ndarray | None = None,
 ) -> dict:
     """
-    Compute deletion and insertion curves for one image.
+    Compute deletion and insertion curves.
 
-    Args:
-        image: uint8 H×W×3
-        saliency: float32 H×W in [0,1]
-        perturb_fn: callable(image, mask) → uint8 H×W×3
-        get_confidence_fn: callable(list[np.ndarray], class_idx) → np.ndarray
-        class_idx: target class index
-        n_steps: number of ratio steps including 0 and 1
-        use_morph_mask: use morphological mask instead of raw top-k
-        morph_kwargs: keyword args for prepare_morph_mask
-        strategy: strategy name for background creation
+    Deletion:
+        Uses strategy-specific masks and perturbation operator.
 
-    Returns:
-        dict with ratios, effective_ratios, deletion_scores, insertion_scores, deletion_auc, insertion_auc
+    Insertion:
+        Uses a common fixed background and raw top-k saliency masks.
+        Therefore LaMa/Morph+LaMa affect Deletion, not Insertion.
+
+    Returns both nominal and actually modified area ratios.
     """
     steps_grid = np.linspace(0.0, 1.0, n_steps)
-    flat_indices = np.argsort(saliency.flatten())[::-1]
+    flat_indices = np.argsort(saliency.ravel())[::-1]
     total_pixels = saliency.size
     h, w = saliency.shape
 
-    background = _make_background(image, saliency, strategy, perturb_fn, bg_ratio=0.40)
+    if insertion_background is None:
+        insertion_background = np.zeros_like(image)
 
-    del_imgs, ins_imgs = [], []
-    effective_ratios = []
+    deletion_images = []
+    insertion_images = []
+    deletion_mask_ratios = []
+    deletion_changed_ratios = []
+    insertion_ratios = []
 
     for ratio in steps_grid:
-        k = int(ratio * total_pixels)
-        mask_flat = np.zeros(total_pixels, dtype=bool)
-        if k > 0:
-            mask_flat[flat_indices[:k]] = True
-        raw_mask = mask_flat.reshape(h, w).astype(np.uint8) * 255
-
-        if use_morph_mask and ratio > 0.0 and ratio < 0.90:
-            kwargs = morph_kwargs or {}
-            eff_mask = mask_utils.prepare_morph_mask(saliency, ratio, **kwargs)
+        # -------------------------
+        # DELETION
+        # -------------------------
+        del_mask = mask_fn(saliency, float(ratio))
+        if ratio <= 0.0 or del_mask.max() == 0:
+            del_img = image.copy()
         else:
-            eff_mask = raw_mask
+            del_img = perturb_fn(image, del_mask)
+        deletion_images.append(del_img)
+        deletion_mask_ratios.append(
+            mask_utils.effective_mask_ratio(del_mask)
+        )
+        deletion_changed_ratios.append(
+            mask_utils.changed_pixel_ratio(image, del_img)
+        )
+        # -------------------------
+        # INSERTION
+        # -------------------------
+        k = int(round(float(ratio) * total_pixels))
+        ins_mask_flat = np.zeros(total_pixels, dtype=bool)
+        if k > 0:
+            ins_mask_flat[flat_indices[:k]] = True
+        ins_mask = ins_mask_flat.reshape(h, w)
+        ins_img = insertion_background.copy()
+        ins_img[ins_mask] = image[ins_mask]
+        insertion_images.append(ins_img)
+        insertion_ratios.append(
+            float(ins_mask.mean())
+        )
 
-        effective_ratios.append(mask_utils.effective_mask_ratio(eff_mask))
-
-        del_img = perturb_fn(image, eff_mask) if eff_mask.max() > 0 else image.copy()
-        del_imgs.append(del_img)
-
-        ins_img = background.copy()
-        ins_img[mask_flat.reshape(h, w)] = image[mask_flat.reshape(h, w)]
-        ins_imgs.append(ins_img)
-
-    del_scores = get_confidence_fn(del_imgs, class_idx)
-    ins_scores = get_confidence_fn(ins_imgs, class_idx)
-
-    del_auc = float(np.trapezoid(del_scores, steps_grid))
-    ins_auc = float(np.trapezoid(ins_scores, steps_grid))
+    deletion_scores = get_confidence_fn(
+        deletion_images,
+        class_idx,
+    )
+    insertion_scores = get_confidence_fn(
+        insertion_images,
+        class_idx,
+    )
 
     return {
-        "ratios": steps_grid.tolist(),
-        "effective_ratios": effective_ratios,
-        "deletion_scores": del_scores.tolist(),
-        "insertion_scores": ins_scores.tolist(),
-        "deletion_auc": del_auc,
-        "insertion_auc": ins_auc,
+        "nominal_ratios": steps_grid,
+        "deletion_mask_ratios": np.asarray(deletion_mask_ratios),
+        "deletion_changed_ratios": np.asarray(deletion_changed_ratios),
+        "insertion_ratios": np.asarray(insertion_ratios),
+        "deletion_scores": np.asarray(deletion_scores),
+        "insertion_scores": np.asarray(insertion_scores),
     }

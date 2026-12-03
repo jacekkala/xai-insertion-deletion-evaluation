@@ -48,3 +48,20 @@ def prepare_morph_mask(
 def effective_mask_ratio(mask: np.ndarray) -> float:
     """Fraction of pixels actually masked (255) vs total pixels."""
     return float((mask == 255).sum()) / mask.size
+
+
+def changed_pixel_ratio(
+    original: np.ndarray,
+    perturbed: np.ndarray,
+    tolerance: int = 0,
+) -> float:
+    """
+    Fraction of spatial pixels whose RGB value changed.
+    This captures all modifications, including changes outside the explicit
+    inpainting mask, e.g. Morph+LaMa context pre-blur.
+    """
+    diff = np.abs(
+        perturbed.astype(np.int16) - original.astype(np.int16)
+    )
+    changed = np.any(diff > tolerance, axis=2)
+    return float(changed.mean())
