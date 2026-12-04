@@ -656,17 +656,11 @@ def run(
                 device=device,
             )
 
-            orig_conf = get_confidence(
-                tensor_i,
-                imagenet_cls,
-                model,
-            )
-
             with torch.no_grad():
                 logits = model(tensor_i)
-                pred_cls = int(
-                    logits.argmax(dim=1).item()
-                )
+                probs = torch.softmax(logits, dim=1)
+                pred_cls = int(logits.argmax(dim=1).item())
+                orig_conf = float(probs[0, imagenet_cls].item())
 
             is_correct = pred_cls == imagenet_cls
 

@@ -17,7 +17,7 @@ def load_image(
         preprocess = get_preprocess(size)
     if device is None:
         device = torch.device("cpu")
-    pil = Image.open(path).convert("RGB").resize((size, size))
+    pil = Image.open(path).convert("RGB").resize((size, size), resample=Image.Resampling.BICUBIC)
     np_uint8 = np.array(pil)
     np_float = np_uint8.astype(np.float32) / 255.0
     tensor = preprocess(pil).unsqueeze(0).to(device)
