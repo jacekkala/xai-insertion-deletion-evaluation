@@ -21,6 +21,7 @@ def _validate_curve(scores: np.ndarray, ratios: np.ndarray, name: str) -> tuple[
         x, y = unique_x, sums / counts
     if x[0] < 0.0 or x[-1] > 1.0:
         raise ValueError(f"{name}: ratio axis must remain within [0, 1], got [{x[0]:.4f}, {x[-1]:.4f}]")
+    return np.clip(x, 0.0, 1.0), y
 
 def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str) -> float:
     x, y = _validate_curve(scores, ratios, name)
