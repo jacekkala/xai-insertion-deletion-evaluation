@@ -82,7 +82,7 @@ from src.xai_eval.perturbation import (
     morph_lama,
 )
 
-from src.xai_eval.evaluation.metrics import compute_all_metrics
+from src.xai_eval.evaluation.metrics import compute_all_metrics, compute_multi_axis_metrics
 from src.xai_eval.evaluation.insertion_deletion import compute_curves
 from src.xai_eval.evaluation.residual_information import (
     residual_confidence,
@@ -845,6 +845,14 @@ def run(
                         ins_ratios=insertion_ratios,
                         lam=lambda_value,
                     )
+
+                    multi_metrics = compute_multi_axis_metrics(
+                        del_curve=deletion_scores, ins_curve=insertion_scores,
+                        nominal_ratios=nominal_ratios, mask_ratios=deletion_mask_ratios,
+                        changed_ratios=deletion_changed_ratios, ins_ratios=insertion_ratios,
+                        lam=lambda_value
+                    )
+                    metrics.update(multi_metrics)
 
                     if metrics_cfg.get(
                         "residual_confidence",
