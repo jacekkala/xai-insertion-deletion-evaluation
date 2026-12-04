@@ -5,7 +5,7 @@ experiment:
 dataset:
   name: imagenette
   split: val
-  n_images: 500
+  n_images: 10
   correct_predictions_only: true
   min_confidence: 0.5
 
@@ -27,7 +27,7 @@ perturbation:
     - morph_lama
 
 evaluation:
-  steps: 21
+  steps: 5
   use_effective_mask_ratio: true
 
 metrics:
