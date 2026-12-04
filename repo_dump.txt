@@ -1,9 +1,662 @@
 ================================================================================
+PLIK: .pytest_cache/CACHEDIR.TAG
+================================================================================
+1 | Signature: 8a477f597d28d172789f06886806bc55
+2 | # This file is a cache directory tag created by pytest.
+3 | # For information about cache directory tags, see:
+4 | #	https://bford.info/cachedir/spec.html
+
+================================================================================
+PLIK: .pytest_cache/README.md
+================================================================================
+1 | # pytest cache directory #
+2 | 
+3 | This directory contains data from the pytest's cache plugin,
+4 | which provides the `--lf` and `--ff` options, as well as the `cache` fixture.
+5 | 
+6 | **Do not** commit this to version control.
+7 | 
+8 | See [the docs](https://docs.pytest.org/en/stable/how-to/cache.html) for more information.
+
+================================================================================
+PLIK: .pytest_cache/v/cache/lastfailed
+================================================================================
+1 | {
+2 |   "tests/test_insertion_deletion.py": true,
+3 |   "tests/test_masks.py": true,
+4 |   "tests/test_reproducibility.py": true,
+5 |   "tests/test_inpainting_budget.py": true
+6 | }
+
+================================================================================
+PLIK: .pytest_cache/v/cache/nodeids
+================================================================================
+ 1 | [
+ 2 |   "tests/test_metrics.py::test_auc_constant_curve",
+ 3 |   "tests/test_metrics.py::test_auc_linear_curve",
+ 4 |   "tests/test_metrics.py::test_auc_partial_domain",
+ 5 |   "tests/test_metrics.py::test_auc_rejects_decreasing_axis",
+ 6 |   "tests/test_metrics.py::test_auc_rejects_invalid_values",
+ 7 |   "tests/test_metrics.py::test_auc_rejects_out_of_range_ratios",
+ 8 |   "tests/test_metrics.py::test_auc_repeated_ratios",
+ 9 |   "tests/test_metrics.py::test_delta_tv_monotone",
+10 |   "tests/test_metrics.py::test_delta_tv_oscillating",
+11 |   "tests/test_metrics.py::test_multi_axis_metrics",
+12 |   "tests/test_metrics.py::test_multi_axis_reuses_same_scores",
+13 |   "tests/test_metrics.py::test_spfs_penalty",
+14 |   "tests/test_metrics.py::test_spfs_rejects_negative_lambda",
+15 |   "tests/test_metrics.py::test_spfs_zero_lambda",
+16 |   "tests/test_metrics.py::test_standard_metrics"
+17 | ]
+
+================================================================================
 PLIK: .vscode/settings.json
 ================================================================================
 1 | {
 2 |     "python-envs.defaultEnvManager": "ms-python.python:system"
 3 | }
+
+================================================================================
+PLIK: colab/01_setup_and_pilot.ipynb
+================================================================================
+  1 | {
+  2 |   "cells": [
+  3 |     {
+  4 |       "cell_type": "markdown",
+  5 |       "metadata": {},
+  6 |       "source": [
+  7 |         "# 01 — Setup & Pilot Experiment\n",
+  8 |         "\n",
+  9 |         "Validates the full pipeline on 50 images with GradCAM + 4 perturbation strategies."
+ 10 |       ]
+ 11 |     },
+ 12 |     {
+ 13 |       "cell_type": "code",
+ 14 |       "execution_count": null,
+ 15 |       "metadata": {},
+ 16 |       "outputs": [],
+ 17 |       "source": [
+ 18 |         "!nvidia-smi"
+ 19 |       ]
+ 20 |     },
+ 21 |     {
+ 22 |       "cell_type": "code",
+ 23 |       "execution_count": null,
+ 24 |       "metadata": {},
+ 25 |       "outputs": [],
+ 26 |       "source": [
+ 27 |         "from google.colab import drive\n",
+ 28 |         "drive.mount('/content/drive')"
+ 29 |       ]
+ 30 |     },
+ 31 |     {
+ 32 |       "cell_type": "code",
+ 33 |       "execution_count": null,
+ 34 |       "metadata": {},
+ 35 |       "outputs": [],
+ 36 |       "source": [
+ 37 |         "import os, subprocess\n",
+ 38 |         "\n",
+ 39 |         "REPO_URL = \"https://github.com/jacekkala/xai-insertion-deletion-evaluation.git\"\n",
+ 40 |         "REPO_DIR = \"/content/xai-insertion-deletion-evaluation\"\n",
+ 41 |         "\n",
+ 42 |         "if os.path.exists(REPO_DIR):\n",
+ 43 |         "    subprocess.run([\"git\", \"-C\", REPO_DIR, \"pull\"], check=True)\n",
+ 44 |         "else:\n",
+ 45 |         "    subprocess.run([\"git\", \"clone\", REPO_URL, REPO_DIR], check=True)\n",
+ 46 |         "\n",
+ 47 |         "os.chdir(REPO_DIR)\n",
+ 48 |         "import sys\n",
+ 49 |         "if REPO_DIR not in sys.path:\n",
+ 50 |         "    sys.path.insert(0, REPO_DIR)\n",
+ 51 |         "print(\"Repo ready:\", REPO_DIR)"
+ 52 |       ]
+ 53 |     },
+ 54 |     {
+ 55 |       "cell_type": "code",
+ 56 |       "execution_count": null,
+ 57 |       "metadata": {},
+ 58 |       "outputs": [],
+ 59 |       "source": [
+ 60 |         "DRIVE_ROOT = \"/content/drive/MyDrive/xai-research\"\n",
+ 61 |         "DATA_DIR   = f\"{DRIVE_ROOT}/datasets/imagenette2-160\"\n",
+ 62 |         "OUTPUT_DIR = f\"{DRIVE_ROOT}/results\"\n",
+ 63 |         "\n",
+ 64 |         "os.makedirs(DATA_DIR, exist_ok=True)\n",
+ 65 |         "os.makedirs(OUTPUT_DIR, exist_ok=True)\n",
+ 66 |         "\n",
+ 67 |         "os.environ[\"XAI_DATA_ROOT\"]   = DATA_DIR\n",
+ 68 |         "os.environ[\"XAI_OUTPUT_ROOT\"] = OUTPUT_DIR\n",
+ 69 |         "print(\"Data:\", DATA_DIR)\n",
+ 70 |         "print(\"Output:\", OUTPUT_DIR)"
+ 71 |       ]
+ 72 |     },
+ 73 |     {
+ 74 |       "cell_type": "code",
+ 75 |       "execution_count": null,
+ 76 |       "metadata": {},
+ 77 |       "outputs": [],
+ 78 |       "source": [
+ 79 |         "!pip install -q -r requirements-colab.txt"
+ 80 |       ]
+ 81 |     },
+ 82 |     {
+ 83 |       "cell_type": "code",
+ 84 |       "execution_count": null,
+ 85 |       "metadata": {},
+ 86 |       "outputs": [],
+ 87 |       "source": [
+ 88 |         "import torch\n",
+ 89 |         "print(\"CUDA available:\", torch.cuda.is_available())\n",
+ 90 |         "if torch.cuda.is_available():\n",
+ 91 |         "    print(\"GPU:\", torch.cuda.get_device_name(0))"
+ 92 |       ]
+ 93 |     },
+ 94 |     {
+ 95 |       "cell_type": "markdown",
+ 96 |       "metadata": {},
+ 97 |       "source": [
+ 98 |         "## Download Imagenette\n",
+ 99 |         "Skip if already on Drive."
+100 |       ]
+101 |     },
+102 |     {
+103 |       "cell_type": "code",
+104 |       "execution_count": null,
+105 |       "metadata": {},
+106 |       "outputs": [],
+107 |       "source": [
+108 |         "if not os.path.exists(os.path.join(DATA_DIR, \"val\")):\n",
+109 |         "    !wget -q https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-160.tgz -O /tmp/imagenette2-160.tgz\n",
+110 |         "    !tar xzf /tmp/imagenette2-160.tgz -C /tmp\n",
+111 |         "    !cp -r /tmp/imagenette2-160/. \"{DATA_DIR}/\"\n",
+112 |         "    print(\"Downloaded and extracted\")\n",
+113 |         "else:\n",
+114 |         "    print(\"Dataset already present\")"
+115 |       ]
+116 |     },
+117 |     {
+118 |       "cell_type": "markdown",
+119 |       "metadata": {},
+120 |       "source": [
+121 |         "## Run Pilot Experiment"
+122 |       ]
+123 |     },
+124 |     {
+125 |       "cell_type": "code",
+126 |       "execution_count": null,
+127 |       "metadata": {},
+128 |       "outputs": [],
+129 |       "source": [
+130 |         "!python experiments/run_pilot.py \\\n",
+131 |         "    --config configs/pilot.yaml"
+132 |       ]
+133 |     }
+134 |   ],
+135 |   "metadata": {
+136 |     "accelerator": "GPU",
+137 |     "colab": {
+138 |       "provenance": []
+139 |     },
+140 |     "kernelspec": {
+141 |       "display_name": "Python 3",
+142 |       "language": "python",
+143 |       "name": "python3"
+144 |     },
+145 |     "language_info": {
+146 |       "name": "python",
+147 |       "version": "3.10.0"
+148 |     }
+149 |   },
+150 |   "nbformat": 4,
+151 |   "nbformat_minor": 5
+152 | }
+
+================================================================================
+PLIK: colab/02_main_experiment.ipynb
+================================================================================
+  1 | {
+  2 |   "nbformat": 4,
+  3 |   "nbformat_minor": 5,
+  4 |   "metadata": {
+  5 |     "colab": {
+  6 |       "provenance": []
+  7 |     },
+  8 |     "kernelspec": {
+  9 |       "display_name": "Python 3",
+ 10 |       "language": "python",
+ 11 |       "name": "python3"
+ 12 |     },
+ 13 |     "language_info": {
+ 14 |       "name": "python",
+ 15 |       "version": "3.10.0"
+ 16 |     },
+ 17 |     "accelerator": "GPU"
+ 18 |   },
+ 19 |   "cells": [
+ 20 |     {
+ 21 |       "cell_type": "markdown",
+ 22 |       "metadata": {},
+ 23 |       "source": [
+ 24 |         "# 02 — Main Experiment\n",
+ 25 |         "\n",
+ 26 |         "500 images × GradCAM/GradCAM++/ScoreCAM × 4 perturbation strategies.\n",
+ 27 |         "Results are checkpointed to Drive every 25 images — safe to interrupt and resume."
+ 28 |       ]
+ 29 |     },
+ 30 |     {
+ 31 |       "cell_type": "code",
+ 32 |       "execution_count": null,
+ 33 |       "metadata": {},
+ 34 |       "outputs": [],
+ 35 |       "source": [
+ 36 |         "!nvidia-smi"
+ 37 |       ]
+ 38 |     },
+ 39 |     {
+ 40 |       "cell_type": "code",
+ 41 |       "execution_count": null,
+ 42 |       "metadata": {},
+ 43 |       "outputs": [],
+ 44 |       "source": [
+ 45 |         "from google.colab import drive\n",
+ 46 |         "drive.mount('/content/drive')"
+ 47 |       ]
+ 48 |     },
+ 49 |     {
+ 50 |       "cell_type": "code",
+ 51 |       "execution_count": null,
+ 52 |       "metadata": {},
+ 53 |       "outputs": [],
+ 54 |       "source": [
+ 55 |         "import os, subprocess, sys\n",
+ 56 |         "\n",
+ 57 |         "REPO_URL = \"https://github.com/jacekkala/xai-insertion-deletion-evaluation.git\"\n",
+ 58 |         "REPO_DIR = \"/content/xai-insertion-deletion-evaluation\"\n",
+ 59 |         "\n",
+ 60 |         "if os.path.exists(REPO_DIR):\n",
+ 61 |         "    subprocess.run([\"git\", \"-C\", REPO_DIR, \"pull\"], check=True)\n",
+ 62 |         "else:\n",
+ 63 |         "    subprocess.run([\"git\", \"clone\", REPO_URL, REPO_DIR], check=True)\n",
+ 64 |         "\n",
+ 65 |         "os.chdir(REPO_DIR)\n",
+ 66 |         "if REPO_DIR not in sys.path:\n",
+ 67 |         "    sys.path.insert(0, REPO_DIR)"
+ 68 |       ]
+ 69 |     },
+ 70 |     {
+ 71 |       "cell_type": "code",
+ 72 |       "execution_count": null,
+ 73 |       "metadata": {},
+ 74 |       "outputs": [],
+ 75 |       "source": [
+ 76 |         "DRIVE_ROOT = \"/content/drive/MyDrive/xai-research\"\n",
+ 77 |         "DATA_DIR   = f\"{DRIVE_ROOT}/datasets/imagenette2-160\"\n",
+ 78 |         "OUTPUT_DIR = f\"{DRIVE_ROOT}/results\"\n",
+ 79 |         "\n",
+ 80 |         "os.makedirs(OUTPUT_DIR, exist_ok=True)\n",
+ 81 |         "\n",
+ 82 |         "os.environ[\"XAI_DATA_ROOT\"]   = DATA_DIR\n",
+ 83 |         "os.environ[\"XAI_OUTPUT_ROOT\"] = OUTPUT_DIR"
+ 84 |       ]
+ 85 |     },
+ 86 |     {
+ 87 |       "cell_type": "code",
+ 88 |       "execution_count": null,
+ 89 |       "metadata": {},
+ 90 |       "outputs": [],
+ 91 |       "source": [
+ 92 |         "!pip install -q -r requirements-colab.txt"
+ 93 |       ]
+ 94 |     },
+ 95 |     {
+ 96 |       "cell_type": "markdown",
+ 97 |       "metadata": {},
+ 98 |       "source": [
+ 99 |         "## Run\n",
+100 |         "\n",
+101 |         "To resume an interrupted run, set `RESUME_DIR` to the existing run directory path."
+102 |       ]
+103 |     },
+104 |     {
+105 |       "cell_type": "code",
+106 |       "execution_count": null,
+107 |       "metadata": {},
+108 |       "outputs": [],
+109 |       "source": [
+110 |         "RESUME_DIR = \"\"  # e.g. \"/content/drive/MyDrive/xai-research/results/main/2026-01-01_12-00-00_main\"\n",
+111 |         "\n",
+112 |         "resume_flag = f\"--resume {RESUME_DIR}\" if RESUME_DIR else \"\"\n",
+113 |         "\n",
+114 |         "!python experiments/run_main.py \\\n",
+115 |         "    --config configs/main_experiment.yaml \\\n",
+116 |         "    {resume_flag}"
+117 |       ]
+118 |     }
+119 |   ]
+120 | }
+
+================================================================================
+PLIK: colab/03_sanity_ablation.ipynb
+================================================================================
+  1 | {
+  2 |   "nbformat": 4,
+  3 |   "nbformat_minor": 5,
+  4 |   "metadata": {
+  5 |     "colab": {
+  6 |       "provenance": []
+  7 |     },
+  8 |     "kernelspec": {
+  9 |       "display_name": "Python 3",
+ 10 |       "language": "python",
+ 11 |       "name": "python3"
+ 12 |     },
+ 13 |     "language_info": {
+ 14 |       "name": "python",
+ 15 |       "version": "3.10.0"
+ 16 |     },
+ 17 |     "accelerator": "GPU"
+ 18 |   },
+ 19 |   "cells": [
+ 20 |     {
+ 21 |       "cell_type": "markdown",
+ 22 |       "metadata": {},
+ 23 |       "source": [
+ 24 |         "# 03 — Sanity Check & Ablation\n",
+ 25 |         "\n",
+ 26 |         "Sanity: GradCAM vs Random-CAM — verifies the pipeline distinguishes meaningful explanations.\n",
+ 27 |         "Ablation: Morph+LaMa component analysis (5 variants)."
+ 28 |       ]
+ 29 |     },
+ 30 |     {
+ 31 |       "cell_type": "code",
+ 32 |       "execution_count": null,
+ 33 |       "metadata": {},
+ 34 |       "outputs": [],
+ 35 |       "source": [
+ 36 |         "!nvidia-smi"
+ 37 |       ]
+ 38 |     },
+ 39 |     {
+ 40 |       "cell_type": "code",
+ 41 |       "execution_count": null,
+ 42 |       "metadata": {},
+ 43 |       "outputs": [],
+ 44 |       "source": [
+ 45 |         "from google.colab import drive\n",
+ 46 |         "drive.mount('/content/drive')"
+ 47 |       ]
+ 48 |     },
+ 49 |     {
+ 50 |       "cell_type": "code",
+ 51 |       "execution_count": null,
+ 52 |       "metadata": {},
+ 53 |       "outputs": [],
+ 54 |       "source": [
+ 55 |         "import os, subprocess, sys\n",
+ 56 |         "\n",
+ 57 |         "REPO_URL = \"https://github.com/jacekkala/xai-insertion-deletion-evaluation.git\"\n",
+ 58 |         "REPO_DIR = \"/content/xai-insertion-deletion-evaluation\"\n",
+ 59 |         "\n",
+ 60 |         "if os.path.exists(REPO_DIR):\n",
+ 61 |         "    subprocess.run([\"git\", \"-C\", REPO_DIR, \"pull\"], check=True)\n",
+ 62 |         "else:\n",
+ 63 |         "    subprocess.run([\"git\", \"clone\", REPO_URL, REPO_DIR], check=True)\n",
+ 64 |         "\n",
+ 65 |         "os.chdir(REPO_DIR)\n",
+ 66 |         "if REPO_DIR not in sys.path:\n",
+ 67 |         "    sys.path.insert(0, REPO_DIR)"
+ 68 |       ]
+ 69 |     },
+ 70 |     {
+ 71 |       "cell_type": "code",
+ 72 |       "execution_count": null,
+ 73 |       "metadata": {},
+ 74 |       "outputs": [],
+ 75 |       "source": [
+ 76 |         "DRIVE_ROOT = \"/content/drive/MyDrive/xai-research\"\n",
+ 77 |         "os.makedirs(f\"{DRIVE_ROOT}/results\", exist_ok=True)\n",
+ 78 |         "\n",
+ 79 |         "os.environ[\"XAI_DATA_ROOT\"]   = f\"{DRIVE_ROOT}/datasets/imagenette2-160\"\n",
+ 80 |         "os.environ[\"XAI_OUTPUT_ROOT\"] = f\"{DRIVE_ROOT}/results\""
+ 81 |       ]
+ 82 |     },
+ 83 |     {
+ 84 |       "cell_type": "code",
+ 85 |       "execution_count": null,
+ 86 |       "metadata": {},
+ 87 |       "outputs": [],
+ 88 |       "source": [
+ 89 |         "!pip install -q -r requirements-colab.txt"
+ 90 |       ]
+ 91 |     },
+ 92 |     {
+ 93 |       "cell_type": "markdown",
+ 94 |       "metadata": {},
+ 95 |       "source": [
+ 96 |         "## Sanity Check"
+ 97 |       ]
+ 98 |     },
+ 99 |     {
+100 |       "cell_type": "code",
+101 |       "execution_count": null,
+102 |       "metadata": {},
+103 |       "outputs": [],
+104 |       "source": [
+105 |         "!python experiments/run_sanity.py \\\n",
+106 |         "    --config configs/sanity.yaml"
+107 |       ]
+108 |     },
+109 |     {
+110 |       "cell_type": "markdown",
+111 |       "metadata": {},
+112 |       "source": [
+113 |         "## Ablation"
+114 |       ]
+115 |     },
+116 |     {
+117 |       "cell_type": "code",
+118 |       "execution_count": null,
+119 |       "metadata": {},
+120 |       "outputs": [],
+121 |       "source": [
+122 |         "!python experiments/run_ablation.py \\\n",
+123 |         "    --config configs/ablation.yaml"
+124 |       ]
+125 |     }
+126 |   ]
+127 | }
+
+================================================================================
+PLIK: colab/04_results_analysis.ipynb
+================================================================================
+  1 | {
+  2 |   "nbformat": 4,
+  3 |   "nbformat_minor": 5,
+  4 |   "metadata": {
+  5 |     "colab": {
+  6 |       "provenance": []
+  7 |     },
+  8 |     "kernelspec": {
+  9 |       "display_name": "Python 3",
+ 10 |       "language": "python",
+ 11 |       "name": "python3"
+ 12 |     },
+ 13 |     "language_info": {
+ 14 |       "name": "python",
+ 15 |       "version": "3.10.0"
+ 16 |     }
+ 17 |   },
+ 18 |   "cells": [
+ 19 |     {
+ 20 |       "cell_type": "markdown",
+ 21 |       "metadata": {},
+ 22 |       "source": [
+ 23 |         "# 04 — Results Analysis\n",
+ 24 |         "\n",
+ 25 |         "Load results CSVs from Drive, produce summary tables and plots."
+ 26 |       ]
+ 27 |     },
+ 28 |     {
+ 29 |       "cell_type": "code",
+ 30 |       "execution_count": null,
+ 31 |       "metadata": {},
+ 32 |       "outputs": [],
+ 33 |       "source": [
+ 34 |         "from google.colab import drive\n",
+ 35 |         "drive.mount('/content/drive')"
+ 36 |       ]
+ 37 |     },
+ 38 |     {
+ 39 |       "cell_type": "code",
+ 40 |       "execution_count": null,
+ 41 |       "metadata": {},
+ 42 |       "outputs": [],
+ 43 |       "source": [
+ 44 |         "import os\n",
+ 45 |         "import pandas as pd\n",
+ 46 |         "import matplotlib.pyplot as plt\n",
+ 47 |         "import seaborn as sns\n",
+ 48 |         "\n",
+ 49 |         "DRIVE_ROOT  = \"/content/drive/MyDrive/xai-research\"\n",
+ 50 |         "RESULTS_DIR = f\"{DRIVE_ROOT}/results\"\n",
+ 51 |         "PLOTS_DIR   = f\"{DRIVE_ROOT}/plots\"\n",
+ 52 |         "os.makedirs(PLOTS_DIR, exist_ok=True)"
+ 53 |       ]
+ 54 |     },
+ 55 |     {
+ 56 |       "cell_type": "markdown",
+ 57 |       "metadata": {},
+ 58 |       "source": [
+ 59 |         "## Load results"
+ 60 |       ]
+ 61 |     },
+ 62 |     {
+ 63 |       "cell_type": "code",
+ 64 |       "execution_count": null,
+ 65 |       "metadata": {},
+ 66 |       "outputs": [],
+ 67 |       "source": [
+ 68 |         "import glob\n",
+ 69 |         "\n",
+ 70 |         "def load_experiment(name: str) -> pd.DataFrame:\n",
+ 71 |         "    pattern = os.path.join(RESULTS_DIR, name, \"*\", \"results.csv\")\n",
+ 72 |         "    files = sorted(glob.glob(pattern))\n",
+ 73 |         "    if not files:\n",
+ 74 |         "        print(f\"No results found for {name}\")\n",
+ 75 |         "        return pd.DataFrame()\n",
+ 76 |         "    df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)\n",
+ 77 |         "    df[\"experiment\"] = name\n",
+ 78 |         "    print(f\"{name}: {len(df)} rows from {len(files)} run(s)\")\n",
+ 79 |         "    return df\n",
+ 80 |         "\n",
+ 81 |         "df_main     = load_experiment(\"main\")\n",
+ 82 |         "df_sanity   = load_experiment(\"sanity\")\n",
+ 83 |         "df_ablation = load_experiment(\"ablation\")"
+ 84 |       ]
+ 85 |     },
+ 86 |     {
+ 87 |       "cell_type": "markdown",
+ 88 |       "metadata": {},
+ 89 |       "source": [
+ 90 |         "## Summary by XAI method and strategy"
+ 91 |       ]
+ 92 |     },
+ 93 |     {
+ 94 |       "cell_type": "code",
+ 95 |       "execution_count": null,
+ 96 |       "metadata": {},
+ 97 |       "outputs": [],
+ 98 |       "source": [
+ 99 |         "if not df_main.empty:\n",
+100 |         "    summary = (\n",
+101 |         "        df_main\n",
+102 |         "        .groupby([\"xai_method\", \"fill_strategy\"])[[\"auc_del\", \"auc_ins\", \"oa\", \"spfs\"]]\n",
+103 |         "        .agg([\"mean\", \"std\"])\n",
+104 |         "        .round(4)\n",
+105 |         "    )\n",
+106 |         "    display(summary)"
+107 |       ]
+108 |     },
+109 |     {
+110 |       "cell_type": "markdown",
+111 |       "metadata": {},
+112 |       "source": [
+113 |         "## OA heatmap (XAI method × strategy)"
+114 |       ]
+115 |     },
+116 |     {
+117 |       "cell_type": "code",
+118 |       "execution_count": null,
+119 |       "metadata": {},
+120 |       "outputs": [],
+121 |       "source": [
+122 |         "if not df_main.empty:\n",
+123 |         "    pivot = df_main.pivot_table(values=\"oa\", index=\"xai_method\", columns=\"fill_strategy\", aggfunc=\"mean\")\n",
+124 |         "    fig, ax = plt.subplots(figsize=(8, 4))\n",
+125 |         "    sns.heatmap(pivot, annot=True, fmt=\".3f\", cmap=\"RdYlGn\", ax=ax)\n",
+126 |         "    ax.set_title(\"Overall Accuracy (OA = AUC_ins - AUC_del)\")\n",
+127 |         "    plt.tight_layout()\n",
+128 |         "    fig.savefig(os.path.join(PLOTS_DIR, \"oa_heatmap.pdf\"), bbox_inches=\"tight\")\n",
+129 |         "    plt.show()"
+130 |       ]
+131 |     },
+132 |     {
+133 |       "cell_type": "markdown",
+134 |       "metadata": {},
+135 |       "source": [
+136 |         "## Sanity check: GradCAM vs Random-CAM"
+137 |       ]
+138 |     },
+139 |     {
+140 |       "cell_type": "code",
+141 |       "execution_count": null,
+142 |       "metadata": {},
+143 |       "outputs": [],
+144 |       "source": [
+145 |         "if not df_sanity.empty:\n",
+146 |         "    sanity_summary = (\n",
+147 |         "        df_sanity\n",
+148 |         "        .groupby([\"xai_method\", \"fill_strategy\"])[[\"oa\", \"spfs\"]]\n",
+149 |         "        .mean()\n",
+150 |         "        .round(4)\n",
+151 |         "    )\n",
+152 |         "    display(sanity_summary)\n",
+153 |         "\n",
+154 |         "    fig, ax = plt.subplots(figsize=(8, 4))\n",
+155 |         "    sns.boxplot(data=df_sanity, x=\"fill_strategy\", y=\"oa\", hue=\"xai_method\", ax=ax)\n",
+156 |         "    ax.set_title(\"OA distribution: GradCAM vs Random-CAM\")\n",
+157 |         "    ax.axhline(0, color=\"red\", linestyle=\"--\", alpha=0.5)\n",
+158 |         "    plt.tight_layout()\n",
+159 |         "    fig.savefig(os.path.join(PLOTS_DIR, \"sanity_oa_boxplot.pdf\"), bbox_inches=\"tight\")\n",
+160 |         "    plt.show()"
+161 |       ]
+162 |     },
+163 |     {
+164 |       "cell_type": "markdown",
+165 |       "metadata": {},
+166 |       "source": [
+167 |         "## Ablation: Morph+LaMa component contributions"
+168 |       ]
+169 |     },
+170 |     {
+171 |       "cell_type": "code",
+172 |       "execution_count": null,
+173 |       "metadata": {},
+174 |       "outputs": [],
+175 |       "source": [
+176 |         "if not df_ablation.empty:\n",
+177 |         "    ablation_summary = (\n",
+178 |         "        df_ablation\n",
+179 |         "        .groupby(\"variant\")[[\"oa\", \"spfs\", \"dtv\"]]\n",
+180 |         "        .agg([\"mean\", \"std\"])\n",
+181 |         "        .round(4)\n",
+182 |         "    )\n",
+183 |         "    display(ablation_summary)"
+184 |       ]
+185 |     }
+186 |   ]
+187 | }
 
 ================================================================================
 PLIK: configs/ablation.yaml
@@ -598,7 +1251,7 @@ PLIK: experiments/run_main.py
   82 |     morph_lama,
   83 | )
   84 | 
-  85 | from src.xai_eval.evaluation.metrics import compute_all_metrics
+  85 | from src.xai_eval.evaluation.metrics import compute_all_metrics, compute_multi_axis_metrics
   86 | from src.xai_eval.evaluation.insertion_deletion import compute_curves
   87 | from src.xai_eval.evaluation.residual_information import (
   88 |     residual_confidence,
@@ -1362,234 +2015,242 @@ PLIK: experiments/run_main.py
  846 |                         lam=lambda_value,
  847 |                     )
  848 | 
- 849 |                     if metrics_cfg.get(
- 850 |                         "residual_confidence",
- 851 |                         False,
- 852 |                     ):
- 853 |                         for target_ratio in residual_targets:
- 854 |                             post_conf, actual_ratio = (
- 855 |                                 find_score_at_ratio(
- 856 |                                     scores=deletion_scores,
- 857 |                                     ratios=deletion_x,
- 858 |                                     target_ratio=target_ratio,
- 859 |                                 )
- 860 |                             )
- 861 | 
- 862 |                             suffix = str(
- 863 |                                 int(round(target_ratio * 100))
- 864 |                             )
- 865 | 
- 866 |                             metrics[
- 867 |                                 f"residual_conf_{suffix}"
- 868 |                             ] = residual_confidence(
- 869 |                                 orig_conf,
- 870 |                                 post_conf,
- 871 |                             )
- 872 | 
- 873 |                             metrics[
- 874 |                                 f"residual_actual_ratio_{suffix}"
- 875 |                             ] = actual_ratio
- 876 | 
- 877 |                             metrics[
- 878 |                                 f"deletion_conf_{suffix}"
- 879 |                             ] = post_conf
+ 849 |                     multi_metrics = compute_multi_axis_metrics(
+ 850 |                         del_curve=deletion_scores, ins_curve=insertion_scores,
+ 851 |                         nominal_ratios=nominal_ratios, mask_ratios=deletion_mask_ratios,
+ 852 |                         changed_ratios=deletion_changed_ratios, ins_ratios=insertion_ratios,
+ 853 |                         lam=lambda_value
+ 854 |                     )
+ 855 |                     metrics.update(multi_metrics)
+ 856 | 
+ 857 |                     if metrics_cfg.get(
+ 858 |                         "residual_confidence",
+ 859 |                         False,
+ 860 |                     ):
+ 861 |                         for target_ratio in residual_targets:
+ 862 |                             post_conf, actual_ratio = (
+ 863 |                                 find_score_at_ratio(
+ 864 |                                     scores=deletion_scores,
+ 865 |                                     ratios=deletion_x,
+ 866 |                                     target_ratio=target_ratio,
+ 867 |                                 )
+ 868 |                             )
+ 869 | 
+ 870 |                             suffix = str(
+ 871 |                                 int(round(target_ratio * 100))
+ 872 |                             )
+ 873 | 
+ 874 |                             metrics[
+ 875 |                                 f"residual_conf_{suffix}"
+ 876 |                             ] = residual_confidence(
+ 877 |                                 orig_conf,
+ 878 |                                 post_conf,
+ 879 |                             )
  880 | 
- 881 |                     result_row = {
- 882 |                         "img_idx": img_idx,
- 883 |                         "img_path": image_key,
- 884 |                         "source_path": img_path,
- 885 |                         "class_name": class_name,
- 886 |                         "imagenet_cls": imagenet_cls,
- 887 |                         "pred_cls": pred_cls,
- 888 |                         "correct": int(is_correct),
- 889 |                         "orig_conf": orig_conf,
- 890 |                         "architecture": architecture,
- 891 |                         "xai_method": xai_name,
- 892 |                         "fill_strategy": strategy,
- 893 |                         "insertion_baseline": insertion_baseline,
- 894 |                         "n_steps": n_steps,
- 895 |                         "use_effective_mask_ratio": (
- 896 |                             use_effective_ratio
- 897 |                         ),
- 898 |                         "effective_ratio_type": (
- 899 |                             effective_ratio_type
- 900 |                             if use_effective_ratio
- 901 |                             else "nominal"
- 902 |                         ),
- 903 |                         "mean_effective_mask_ratio": float(
- 904 |                             deletion_mask_ratios.mean()
+ 881 |                             metrics[
+ 882 |                                 f"residual_actual_ratio_{suffix}"
+ 883 |                             ] = actual_ratio
+ 884 | 
+ 885 |                             metrics[
+ 886 |                                 f"deletion_conf_{suffix}"
+ 887 |                             ] = post_conf
+ 888 | 
+ 889 |                     result_row = {
+ 890 |                         "img_idx": img_idx,
+ 891 |                         "img_path": image_key,
+ 892 |                         "source_path": img_path,
+ 893 |                         "class_name": class_name,
+ 894 |                         "imagenet_cls": imagenet_cls,
+ 895 |                         "pred_cls": pred_cls,
+ 896 |                         "correct": int(is_correct),
+ 897 |                         "orig_conf": orig_conf,
+ 898 |                         "architecture": architecture,
+ 899 |                         "xai_method": xai_name,
+ 900 |                         "fill_strategy": strategy,
+ 901 |                         "insertion_baseline": insertion_baseline,
+ 902 |                         "n_steps": n_steps,
+ 903 |                         "use_effective_mask_ratio": (
+ 904 |                             use_effective_ratio
  905 |                         ),
- 906 |                         "mean_changed_ratio": float(
- 907 |                             deletion_changed_ratios.mean()
- 908 |                         ),
- 909 |                         "max_effective_mask_ratio": float(
- 910 |                             deletion_mask_ratios.max()
- 911 |                         ),
- 912 |                         "max_changed_ratio": float(
- 913 |                             deletion_changed_ratios.max()
- 914 |                         ),
- 915 |                         "nominal_ratios": json.dumps(
- 916 |                             nominal_ratios.tolist()
- 917 |                         ),
- 918 |                         "deletion_mask_ratios": json.dumps(
- 919 |                             deletion_mask_ratios.tolist()
- 920 |                         ),
- 921 |                         "deletion_changed_ratios": json.dumps(
- 922 |                             deletion_changed_ratios.tolist()
- 923 |                         ),
- 924 |                         "insertion_ratios": json.dumps(
- 925 |                             insertion_ratios.tolist()
- 926 |                         ),
- 927 |                         "deletion_scores": json.dumps(
- 928 |                             deletion_scores.tolist()
- 929 |                         ),
- 930 |                         "insertion_scores": json.dumps(
- 931 |                             insertion_scores.tolist()
- 932 |                         ),
- 933 |                         **metrics,
- 934 |                     }
- 935 | 
- 936 |                     image_results.append(result_row)
- 937 | 
- 938 |             expected_rows = (
- 939 |                 len(xai_methods) * len(strategies)
- 940 |             )
- 941 | 
- 942 |             if len(image_results) != expected_rows:
- 943 |                 raise RuntimeError(
- 944 |                     f"Incomplete image result for {image_key}: "
- 945 |                     f"generated {len(image_results)} rows, "
- 946 |                     f"expected {expected_rows}."
- 947 |                 )
- 948 | 
- 949 |             # Critical checkpoint order:
- 950 |             #
- 951 |             # 1. Save every result for the current image.
- 952 |             # 2. Only then mark the image as completed.
- 953 |             #
- 954 |             # If Colab crashes before step 1 completes, the image will
- 955 |             # be recomputed after resume instead of being lost.
- 956 |             append_results_csv(
- 957 |                 image_results,
- 958 |                 results_path,
- 959 |             )
- 960 | 
- 961 |             update_checkpoint(
- 962 |                 run_dir,
- 963 |                 [image_key],
- 964 |             )
- 965 | 
- 966 |             completed.add(image_key)
- 967 |             successful_images += 1
+ 906 |                         "effective_ratio_type": (
+ 907 |                             effective_ratio_type
+ 908 |                             if use_effective_ratio
+ 909 |                             else "nominal"
+ 910 |                         ),
+ 911 |                         "mean_effective_mask_ratio": float(
+ 912 |                             deletion_mask_ratios.mean()
+ 913 |                         ),
+ 914 |                         "mean_changed_ratio": float(
+ 915 |                             deletion_changed_ratios.mean()
+ 916 |                         ),
+ 917 |                         "max_effective_mask_ratio": float(
+ 918 |                             deletion_mask_ratios.max()
+ 919 |                         ),
+ 920 |                         "max_changed_ratio": float(
+ 921 |                             deletion_changed_ratios.max()
+ 922 |                         ),
+ 923 |                         "nominal_ratios": json.dumps(
+ 924 |                             nominal_ratios.tolist()
+ 925 |                         ),
+ 926 |                         "deletion_mask_ratios": json.dumps(
+ 927 |                             deletion_mask_ratios.tolist()
+ 928 |                         ),
+ 929 |                         "deletion_changed_ratios": json.dumps(
+ 930 |                             deletion_changed_ratios.tolist()
+ 931 |                         ),
+ 932 |                         "insertion_ratios": json.dumps(
+ 933 |                             insertion_ratios.tolist()
+ 934 |                         ),
+ 935 |                         "deletion_scores": json.dumps(
+ 936 |                             deletion_scores.tolist()
+ 937 |                         ),
+ 938 |                         "insertion_scores": json.dumps(
+ 939 |                             insertion_scores.tolist()
+ 940 |                         ),
+ 941 |                         **metrics,
+ 942 |                     }
+ 943 | 
+ 944 |                     image_results.append(result_row)
+ 945 | 
+ 946 |             expected_rows = (
+ 947 |                 len(xai_methods) * len(strategies)
+ 948 |             )
+ 949 | 
+ 950 |             if len(image_results) != expected_rows:
+ 951 |                 raise RuntimeError(
+ 952 |                     f"Incomplete image result for {image_key}: "
+ 953 |                     f"generated {len(image_results)} rows, "
+ 954 |                     f"expected {expected_rows}."
+ 955 |                 )
+ 956 | 
+ 957 |             # Critical checkpoint order:
+ 958 |             #
+ 959 |             # 1. Save every result for the current image.
+ 960 |             # 2. Only then mark the image as completed.
+ 961 |             #
+ 962 |             # If Colab crashes before step 1 completes, the image will
+ 963 |             # be recomputed after resume instead of being lost.
+ 964 |             append_results_csv(
+ 965 |                 image_results,
+ 966 |                 results_path,
+ 967 |             )
  968 | 
- 969 |             progress.set_postfix(
- 970 |                 completed=successful_images,
- 971 |                 skipped=skipped_images,
- 972 |                 failed=failed_images,
- 973 |             )
- 974 | 
- 975 |         except Exception as exc:
- 976 |             failed_images += 1
- 977 | 
- 978 |             logger.exception(
- 979 |                 f"Failed image: img_idx={img_idx}, "
- 980 |                 f"path={img_path}, error={exc}"
+ 969 |             update_checkpoint(
+ 970 |                 run_dir,
+ 971 |                 [image_key],
+ 972 |             )
+ 973 | 
+ 974 |             completed.add(image_key)
+ 975 |             successful_images += 1
+ 976 | 
+ 977 |             progress.set_postfix(
+ 978 |                 completed=successful_images,
+ 979 |                 skipped=skipped_images,
+ 980 |                 failed=failed_images,
  981 |             )
  982 | 
- 983 |             failure_row = {
- 984 |                 "img_idx": img_idx,
- 985 |                 "img_path": image_key,
- 986 |                 "source_path": img_path,
- 987 |                 "class_name": class_name,
- 988 |                 "imagenet_cls": imagenet_cls,
- 989 |                 "error_type": type(exc).__name__,
- 990 |                 "error": str(exc),
- 991 |             }
- 992 | 
- 993 |             append_results_csv(
- 994 |                 [failure_row],
- 995 |                 failures_path,
- 996 |             )
- 997 | 
- 998 |             # Do not update completed_images.csv here.
- 999 |             # Failed images must be retried after resume.
+ 983 |         except Exception as exc:
+ 984 |             failed_images += 1
+ 985 | 
+ 986 |             logger.exception(
+ 987 |                 f"Failed image: img_idx={img_idx}, "
+ 988 |                 f"path={img_path}, error={exc}"
+ 989 |             )
+ 990 | 
+ 991 |             failure_row = {
+ 992 |                 "img_idx": img_idx,
+ 993 |                 "img_path": image_key,
+ 994 |                 "source_path": img_path,
+ 995 |                 "class_name": class_name,
+ 996 |                 "imagenet_cls": imagenet_cls,
+ 997 |                 "error_type": type(exc).__name__,
+ 998 |                 "error": str(exc),
+ 999 |             }
 1000 | 
-1001 |         finally:
-1002 |             if torch.cuda.is_available():
-1003 |                 torch.cuda.empty_cache()
-1004 | 
-1005 |     logger.info(
-1006 |         f"Done -> {results_path}"
-1007 |     )
+1001 |             append_results_csv(
+1002 |                 [failure_row],
+1003 |                 failures_path,
+1004 |             )
+1005 | 
+1006 |             # Do not update completed_images.csv here.
+1007 |             # Failed images must be retried after resume.
 1008 | 
-1009 |     logger.info(
-1010 |         f"Successful images: {successful_images} | "
-1011 |         f"Skipped images: {skipped_images} | "
-1012 |         f"Failed images: {failed_images}"
-1013 |     )
-1014 | 
-1015 |     if failed_images:
-1016 |         logger.warning(
-1017 |             f"{failed_images} image(s) failed and were not "
-1018 |             f"marked as completed. See: {failures_path}"
-1019 |         )
-1020 | 
-1021 |     return run_dir
+1009 |         finally:
+1010 |             if torch.cuda.is_available():
+1011 |                 torch.cuda.empty_cache()
+1012 | 
+1013 |     logger.info(
+1014 |         f"Done -> {results_path}"
+1015 |     )
+1016 | 
+1017 |     logger.info(
+1018 |         f"Successful images: {successful_images} | "
+1019 |         f"Skipped images: {skipped_images} | "
+1020 |         f"Failed images: {failed_images}"
+1021 |     )
 1022 | 
-1023 | 
-1024 | def main() -> None:
-1025 |     parser = argparse.ArgumentParser(
-1026 |         description=(
-1027 |             "Run the main XAI insertion/deletion experiment."
-1028 |         )
-1029 |     )
+1023 |     if failed_images:
+1024 |         logger.warning(
+1025 |             f"{failed_images} image(s) failed and were not "
+1026 |             f"marked as completed. See: {failures_path}"
+1027 |         )
+1028 | 
+1029 |     return run_dir
 1030 | 
-1031 |     parser.add_argument(
-1032 |         "--config",
-1033 |         default="configs/main_experiment.yaml",
-1034 |         help="Path to the experiment YAML configuration.",
-1035 |     )
-1036 | 
-1037 |     parser.add_argument(
-1038 |         "--data",
-1039 |         default=os.environ.get(
-1040 |             "XAI_DATA_ROOT",
-1041 |             "data/external/imagenette2-160",
-1042 |         ),
-1043 |         help="Imagenette dataset root.",
-1044 |     )
-1045 | 
-1046 |     parser.add_argument(
-1047 |         "--output",
-1048 |         default=os.environ.get(
-1049 |             "XAI_OUTPUT_ROOT",
-1050 |             "results",
-1051 |         ),
-1052 |         help="Root directory for experiment results.",
-1053 |     )
-1054 | 
-1055 |     parser.add_argument(
-1056 |         "--resume",
-1057 |         default=None,
-1058 |         help=(
-1059 |             "Path to an existing run directory. "
-1060 |             "Completed images will be skipped."
-1061 |         ),
-1062 |     )
-1063 | 
-1064 |     args = parser.parse_args()
-1065 | 
-1066 |     cfg = load_config(args.config)
-1067 | 
-1068 |     run(
-1069 |         cfg=cfg,
-1070 |         data_root=args.data,
-1071 |         output_root=args.output,
-1072 |         resume_dir=args.resume,
-1073 |     )
-1074 | 
-1075 | if __name__ == "__main__":
-1076 |     main()
+1031 | 
+1032 | def main() -> None:
+1033 |     parser = argparse.ArgumentParser(
+1034 |         description=(
+1035 |             "Run the main XAI insertion/deletion experiment."
+1036 |         )
+1037 |     )
+1038 | 
+1039 |     parser.add_argument(
+1040 |         "--config",
+1041 |         default="configs/main_experiment.yaml",
+1042 |         help="Path to the experiment YAML configuration.",
+1043 |     )
+1044 | 
+1045 |     parser.add_argument(
+1046 |         "--data",
+1047 |         default=os.environ.get(
+1048 |             "XAI_DATA_ROOT",
+1049 |             "data/external/imagenette2-160",
+1050 |         ),
+1051 |         help="Imagenette dataset root.",
+1052 |     )
+1053 | 
+1054 |     parser.add_argument(
+1055 |         "--output",
+1056 |         default=os.environ.get(
+1057 |             "XAI_OUTPUT_ROOT",
+1058 |             "results",
+1059 |         ),
+1060 |         help="Root directory for experiment results.",
+1061 |     )
+1062 | 
+1063 |     parser.add_argument(
+1064 |         "--resume",
+1065 |         default=None,
+1066 |         help=(
+1067 |             "Path to an existing run directory. "
+1068 |             "Completed images will be skipped."
+1069 |         ),
+1070 |     )
+1071 | 
+1072 |     args = parser.parse_args()
+1073 | 
+1074 |     cfg = load_config(args.config)
+1075 | 
+1076 |     run(
+1077 |         cfg=cfg,
+1078 |         data_root=args.data,
+1079 |         output_root=args.output,
+1080 |         resume_dir=args.resume,
+1081 |     )
+1082 | 
+1083 | if __name__ == "__main__":
+1084 |     main()
 
 ================================================================================
 PLIK: experiments/run_pilot.py
@@ -2312,6 +2973,176 @@ PLIK: README.md
 109 | ```
 
 ================================================================================
+PLIK: repo_dump.ipynb
+================================================================================
+  1 | {
+  2 |   "cells": [
+  3 |     {
+  4 |       "cell_type": "code",
+  5 |       "execution_count": null,
+  6 |       "id": "14583a79",
+  7 |       "metadata": {},
+  8 |       "outputs": [
+  9 |         {
+ 10 |           "name": "stdout",
+ 11 |           "output_type": "stream",
+ 12 |           "text": [
+ 13 |             "Zapisano plików: 50 | Pominięto: 196\n",
+ 14 |             "Wynik zapisano w: C:\\Users\\jacek.kala\\OneDrive - Accenture\\Desktop\\xai-insertion-deletion-evaluation\\repo_dump.txt\n"
+ 15 |           ]
+ 16 |         }
+ 17 |       ],
+ 18 |       "source": [
+ 19 |         "import json\n",
+ 20 |         "from fnmatch import fnmatch\n",
+ 21 |         "from pathlib import Path\n",
+ 22 |         "\n",
+ 23 |         "\n",
+ 24 |         "def clean_ipynb_images(raw_text: str) -> str:\n",
+ 25 |         "    \"\"\"Usuwa ciężkie zakodowane obrazy (base64) z wyników komórek .ipynb, zachowując cały kod.\"\"\"\n",
+ 26 |         "    try:\n",
+ 27 |         "        nb = json.loads(raw_text)\n",
+ 28 |         "        for cell in nb.get(\"cells\", []):\n",
+ 29 |         "            for output in cell.get(\"outputs\", []):\n",
+ 30 |         "                if isinstance(output.get(\"data\"), dict):\n",
+ 31 |         "                    for mime in list(output[\"data\"].keys()):\n",
+ 32 |         "                        if mime.startswith(\"image/\"):\n",
+ 33 |         "                            output[\"data\"][mime] = \"[USUNIĘTO OBRAZ BASE64]\"\n",
+ 34 |         "        return json.dumps(nb, indent=2, ensure_ascii=False)\n",
+ 35 |         "    except Exception:\n",
+ 36 |         "        return raw_text\n",
+ 37 |         "\n",
+ 38 |         "\n",
+ 39 |         "def is_ignored_file(rel_path: Path, ignore_files: set[str]) -> bool:\n",
+ 40 |         "    \"\"\"Sprawdza, czy plik pasuje do listy wykluczonych nazw, ścieżek względnych lub wzorców.\"\"\"\n",
+ 41 |         "    rel_posix = rel_path.as_posix()\n",
+ 42 |         "    file_name = rel_path.name\n",
+ 43 |         "    return any(\n",
+ 44 |         "        fnmatch(file_name, pattern) or fnmatch(rel_posix, pattern)\n",
+ 45 |         "        for pattern in ignore_files\n",
+ 46 |         "    )\n",
+ 47 |         "\n",
+ 48 |         "\n",
+ 49 |         "def add_line_numbers(content: str) -> str:\n",
+ 50 |         "    \"\"\"Dodaje wyrównane numery linii na początku każdej linii tekstu.\"\"\"\n",
+ 51 |         "    lines = content.splitlines()\n",
+ 52 |         "    if not lines:\n",
+ 53 |         "        return \"\"\n",
+ 54 |         "    width = len(str(len(lines)))\n",
+ 55 |         "    return \"\\n\".join(\n",
+ 56 |         "        f\"{idx:>{width}} | {line}\" for idx, line in enumerate(lines, start=1)\n",
+ 57 |         "    )\n",
+ 58 |         "\n",
+ 59 |         "\n",
+ 60 |         "def export_repo_to_txt(\n",
+ 61 |         "    repo_dir: str = \".\",\n",
+ 62 |         "    output_file: str = \"repo_dump.txt\",\n",
+ 63 |         "    ignore_dirs: set[str] | None = None,\n",
+ 64 |         "    ignore_files: set[str] | None = None,\n",
+ 65 |         ") -> None:\n",
+ 66 |         "    if ignore_dirs is None:\n",
+ 67 |         "        ignore_dirs = {\n",
+ 68 |         "            \".git\",\n",
+ 69 |         "            \"__pycache__\",\n",
+ 70 |         "            \".ipynb_checkpoints\",\n",
+ 71 |         "            \".venv\",\n",
+ 72 |         "            \"venv\",\n",
+ 73 |         "            \"node_modules\",\n",
+ 74 |         "        }\n",
+ 75 |         "\n",
+ 76 |         "    if ignore_files is None:\n",
+ 77 |         "        ignore_files = set()\n",
+ 78 |         "\n",
+ 79 |         "    repo_path = Path(repo_dir).resolve()\n",
+ 80 |         "    out_path = Path(output_file).resolve()\n",
+ 81 |         "\n",
+ 82 |         "    saved_count = 0\n",
+ 83 |         "    skipped_count = 0\n",
+ 84 |         "\n",
+ 85 |         "    with out_path.open(\"w\", encoding=\"utf-8\") as out:\n",
+ 86 |         "        for file_path in sorted(repo_path.rglob(\"*\")):\n",
+ 87 |         "            if not file_path.is_file():\n",
+ 88 |         "                continue\n",
+ 89 |         "\n",
+ 90 |         "            rel_path = file_path.relative_to(repo_path)\n",
+ 91 |         "\n",
+ 92 |         "            # Pomiń plik wynikowy, wykluczone katalogi oraz wykluczone pliki\n",
+ 93 |         "            if (\n",
+ 94 |         "                file_path == out_path\n",
+ 95 |         "                or any(part in ignore_dirs for part in rel_path.parts)\n",
+ 96 |         "                or is_ignored_file(rel_path, ignore_files)\n",
+ 97 |         "            ):\n",
+ 98 |         "                skipped_count += 1\n",
+ 99 |         "                continue\n",
+100 |         "\n",
+101 |         "            try:\n",
+102 |         "                content = file_path.read_text(encoding=\"utf-8\")\n",
+103 |         "            except UnicodeDecodeError:\n",
+104 |         "                skipped_count += 1\n",
+105 |         "                continue\n",
+106 |         "\n",
+107 |         "            if file_path.suffix.lower() == \".ipynb\":\n",
+108 |         "                content = clean_ipynb_images(content)\n",
+109 |         "\n",
+110 |         "            numbered_content = add_line_numbers(content)\n",
+111 |         "\n",
+112 |         "            out.write(\"=\" * 80 + \"\\n\")\n",
+113 |         "            out.write(f\"PLIK: {rel_path.as_posix()}\\n\")\n",
+114 |         "            out.write(\"=\" * 80 + \"\\n\")\n",
+115 |         "            if numbered_content:\n",
+116 |         "                out.write(numbered_content + \"\\n\")\n",
+117 |         "            out.write(\"\\n\")\n",
+118 |         "            saved_count += 1\n",
+119 |         "\n",
+120 |         "    print(f\"Zapisano plików: {saved_count} | Pominięto: {skipped_count}\")\n",
+121 |         "    print(f\"Wynik zapisano w: {out_path}\")\n",
+122 |         "\n",
+123 |         "\n",
+124 |         "if __name__ == \"__main__\":\n",
+125 |         "    # Wpisz nazwy plików, ścieżki względne lub wzorce, które mają zostać pominięte\n",
+126 |         "    wykluczone_pliki = {\n",
+127 |         "        \"badania_xai_inpainting.ipynb\",\n",
+128 |         "        \"*.gitignore\",\n",
+129 |         "        \"*.gitkeep\"\n",
+130 |         "        \"*.csv\",\n",
+131 |         "        \"*.ipynb\"\n",
+132 |         "        \"*.pytest_cache/\"\n",
+133 |         "        # \"notebooks/legacy/badania_xai_inpainting.ipynb\",  # konkretna ścieżka w repo\n",
+134 |         "        # \"*.csv\",                                          # wszystkie pliki z danym rozszerzeniem\n",
+135 |         "    }\n",
+136 |         "\n",
+137 |         "    export_repo_to_txt(\n",
+138 |         "        repo_dir=\".\",\n",
+139 |         "        output_file=\"repo_dump.txt\",\n",
+140 |         "        ignore_files=wykluczone_pliki,\n",
+141 |         "    )"
+142 |       ]
+143 |     }
+144 |   ],
+145 |   "metadata": {
+146 |     "kernelspec": {
+147 |       "display_name": "Python 3",
+148 |       "language": "python",
+149 |       "name": "python3"
+150 |     },
+151 |     "language_info": {
+152 |       "codemirror_mode": {
+153 |         "name": "ipython",
+154 |         "version": 3
+155 |       },
+156 |       "file_extension": ".py",
+157 |       "mimetype": "text/x-python",
+158 |       "name": "python",
+159 |       "nbconvert_exporter": "python",
+160 |       "pygments_lexer": "ipython3",
+161 |       "version": "3.15.2"
+162 |     }
+163 |   },
+164 |   "nbformat": 4,
+165 |   "nbformat_minor": 5
+166 | }
+
+================================================================================
 PLIK: requirements-colab.txt
 ================================================================================
  1 | # Colab already provides: torch, torchvision, numpy, matplotlib, PIL, tqdm
@@ -2492,73 +3323,84 @@ PLIK: src/xai_eval/evaluation/metrics.py
 10 |         raise ValueError(f"{name}: at least two curve points are required")
 11 |     if not np.isfinite(y).all() or not np.isfinite(x).all():
 12 |         raise ValueError(f"{name}: curve contains NaN or infinite values")
-13 |     order = np.argsort(x, kind="stable")
-14 |     x, y = x[order], y[order]
-15 |     unique_x, inverse = np.unique(x, return_inverse=True)
-16 |     if len(unique_x) != len(x):
-17 |         sums = np.zeros(len(unique_x), dtype=float)
-18 |         counts = np.zeros(len(unique_x), dtype=int)
-19 |         np.add.at(sums, inverse, y)
-20 |         np.add.at(counts, inverse, 1)
-21 |         x, y = unique_x, sums / counts
-22 |     if x[0] < 0.0 or x[-1] > 1.0:
-23 |         raise ValueError(f"{name}: ratio axis must remain within [0, 1], got [{x[0]:.4f}, {x[-1]:.4f}]")
-24 |     return np.clip(x, 0.0, 1.0), y
-25 | 
-26 | def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str) -> float:
-27 |     x, y = _validate_curve(scores, ratios, name)
-28 |     return float(np.trapezoid(y, x))
-29 | 
-30 | def delta_tv(curve: np.ndarray) -> float:
-31 |     curve = np.asarray(curve, dtype=float)
-32 |     if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
-33 |         raise ValueError("Curve must be a finite 1D array with at least two points")
-34 |     total_variation = float(np.sum(np.abs(np.diff(curve))))
-35 |     endpoint_change = abs(float(curve[-1] - curve[0]))
-36 |     return max(0.0, total_variation - endpoint_change)
+13 |     if np.any((x < 0.0) | (x > 1.0)):
+14 |         raise ValueError(f"{name}: ratios must remain within [0, 1]")
+15 |     if np.any(np.diff(x) < -1e-10):
+16 |         raise ValueError(f"{name}: ratios must be non-decreasing")
+17 |     return x, y
+18 | 
+19 | def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str = "curve") -> float:
+20 |     x, y = _validate_curve(scores, ratios, name)
+21 |     return float(np.trapezoid(y, x))
+22 | 
+23 | def delta_tv(curve: np.ndarray) -> float:
+24 |     curve = np.asarray(curve, dtype=float)
+25 |     if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
+26 |         raise ValueError("Curve must be a finite 1D array with at least two points")
+27 |     tv = float(np.sum(np.abs(np.diff(curve))))
+28 |     endpoint = abs(float(curve[-1] - curve[0]))
+29 |     return max(0.0, tv - endpoint)
+30 | 
+31 | def stability_penalized_faithfulness(auc_gap: float, dtv_total: float, lambda_: float = 1.0) -> float:
+32 |     if not np.isfinite(lambda_) or lambda_ < 0:
+33 |         raise ValueError("lambda_ must be finite and non-negative")
+34 |     if not np.isfinite(auc_gap) or not np.isfinite(dtv_total) or dtv_total < 0:
+35 |         raise ValueError("SPFS inputs must be finite and dtv_total non-negative")
+36 |     return float(auc_gap * np.exp(-lambda_ * dtv_total))
 37 | 
-38 | def stability_penalized_faithfulness(auc_gap: float, delta_tv_total: float, lambda_: float = 1.0) -> float:
-39 |     if lambda_ < 0:
-40 |         raise ValueError("lambda_ must be non-negative")
-41 |     return float(auc_gap * np.exp(-lambda_ * delta_tv_total))
-42 | 
-43 | def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios: np.ndarray, ins_ratios: np.ndarray | None = None, lam: float = 1.0) -> dict:
-44 |     del_curve = np.asarray(del_curve, dtype=float)
-45 |     ins_curve = np.asarray(ins_curve, dtype=float)
-46 |     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
-47 |     auc_del = curve_auc(del_curve, del_ratios, "deletion")
-48 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
-49 |     auc_gap = auc_ins - auc_del
-50 |     dtv_del = delta_tv(del_curve)
-51 |     dtv_ins = delta_tv(ins_curve)
-52 |     dtv_total = dtv_del + dtv_ins
-53 |     return {
-54 |         "auc_del": auc_del,
-55 |         "auc_ins": auc_ins,
-56 |         "auc_gap": auc_gap,
-57 |         "dtv_del": dtv_del,
-58 |         "dtv_ins": dtv_ins,
-59 |         "dtv_total": dtv_total,
-60 |         "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
-61 |     }
-62 | 
-63 | 
-64 | 
-65 | # def deletion_auc(ratios: np.ndarray, scores: np.ndarray) -> float:
-66 | #     return float(np.trapezoid(scores, ratios))
-67 | 
-68 | 
-69 | # def insertion_auc(ratios: np.ndarray, scores: np.ndarray) -> float:
-70 | #     return float(np.trapezoid(scores, ratios))
-71 | 
-72 | 
-73 | # def overall_score(ins_auc: float, del_auc: float) -> float:
-74 | #     return ins_auc - del_auc
-75 | 
-76 | 
-77 | # def spfs(oa: float, delta_tv: float, lambda_: float = 1.0) -> float:
-78 | #     """SPFS: OA penalized exponentially by curve oscillation."""
-79 | #     return float(oa * np.exp(-lambda_ * delta_tv))
+38 | def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios: np.ndarray, 
+39 |                         ins_ratios: np.ndarray | None = None, lam: float = 1.0) -> dict:
+40 |     del_curve = np.asarray(del_curve, dtype=float)
+41 |     ins_curve = np.asarray(ins_curve, dtype=float)
+42 |     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
+43 |     
+44 |     auc_del = curve_auc(del_curve, del_ratios, "deletion")
+45 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
+46 |     auc_gap = auc_ins - auc_del
+47 |     dtv_del = delta_tv(del_curve)
+48 |     dtv_ins = delta_tv(ins_curve)
+49 |     dtv_total = dtv_del + dtv_ins
+50 |     
+51 |     return {
+52 |         "auc_del": auc_del,
+53 |         "auc_ins": auc_ins,
+54 |         "auc_gap": auc_gap,
+55 |         "dtv_del": dtv_del,
+56 |         "dtv_ins": dtv_ins,
+57 |         "dtv_total": dtv_total,
+58 |         "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
+59 |     }
+60 | 
+61 | def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray, 
+62 |                                mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray, lam: float = 1.0) -> dict:
+63 |     """Calculate three Deletion AUC variants from one set of model predictions."""
+64 |     del_curve = np.asarray(del_curve, dtype=float)
+65 |     ins_curve = np.asarray(ins_curve, dtype=float)
+66 |     nominal_ratios = np.asarray(nominal_ratios, dtype=float)
+67 |     mask_ratios = np.asarray(mask_ratios, dtype=float)
+68 |     changed_ratios = np.asarray(changed_ratios, dtype=float)
+69 |     ins_ratios = np.asarray(ins_ratios, dtype=float)
+70 | 
+71 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
+72 |     dtv_del = delta_tv(del_curve)
+73 |     dtv_ins = delta_tv(ins_curve)
+74 |     dtv_total = dtv_del + dtv_ins
+75 |     result = {
+76 |         "auc_ins": auc_ins,
+77 |         "dtv_del": dtv_del,
+78 |         "dtv_ins": dtv_ins,
+79 |         "dtv_total": dtv_total
+80 |     }
+81 | 
+82 |     for name, ratios in [("nominal", nominal_ratios), ("mask", mask_ratios), ("changed", changed_ratios)]:
+83 |         auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
+84 |         auc_gap = auc_ins - auc_del
+85 |         result[f"auc_del_{name}"] = auc_del
+86 |         result[f"auc_gap_{name}"] = auc_gap
+87 |         result[f"spfs_{name}"] = stability_penalized_faithfulness(auc_gap, dtv_total, lam)
+88 |         result[f"deletion_axis_end_{name}"] = float(ratios[-1])
+89 | 
+90 |     return result
 
 ================================================================================
 PLIK: src/xai_eval/evaluation/ood.py
@@ -3190,6 +4032,58 @@ PLIK: src/xai_eval/xai/scorecam.py
 19 |     return grayscale.astype(np.float32)
 
 ================================================================================
+PLIK: tests/test_inpainting_budget.py
+================================================================================
+ 1 | import numpy as np
+ 2 | from PIL import Image
+ 3 | from src.xai_eval.perturbation.lama import perturb as lama_perturb
+ 4 | from src.xai_eval.perturbation.morph_lama import perturb as morph_lama_perturb
+ 5 | 
+ 6 | 
+ 7 | 
+ 8 | class FakeLama:
+ 9 |     def __call__(self, image, mask):
+10 |         output = np.asarray(image).copy()
+11 |         output[:] = 127
+12 |         return Image.fromarray(output)
+13 | 
+14 | 
+15 | def make_inputs():
+16 |     image = np.full((32, 32, 3), 200, dtype=np.uint8)
+17 |     mask = np.zeros((32, 32), dtype=np.uint8)
+18 |     mask[8:24, 8:24] = 255
+19 |     return image, mask
+20 | 
+21 | 
+22 | def test_raw_lama_preserves_pixels_outside_mask():
+23 |     image, mask = make_inputs()
+24 |     result = lama_perturb(image, mask, FakeLama())
+25 |     np.testing.assert_array_equal(result[mask == 0], image[mask == 0])
+26 |     assert np.any(result[mask > 0] != image[mask > 0])
+27 | 
+28 | 
+29 | def test_morph_lama_preserves_pixels_outside_mask():
+30 |     image, mask = make_inputs()
+31 |     result = morph_lama_perturb(image, mask, FakeLama(), pre_blur=True)
+32 |     np.testing.assert_array_equal(result[mask == 0], image[mask == 0])
+33 |     assert np.any(result[mask > 0] != image[mask > 0])
+34 | 
+35 | 
+36 | def test_raw_lama_zero_mask_preserves_image():
+37 |     image, mask = make_inputs()
+38 |     mask[:] = 0
+39 |     result = lama_perturb(image, mask, FakeLama())
+40 |     np.testing.assert_array_equal(result, image)
+41 | 
+42 | 
+43 | def test_morph_lama_zero_mask_preserves_image():
+44 |     image, mask = make_inputs()
+45 |     mask[:] = 0
+46 |     result = morph_lama_perturb(image, mask, FakeLama())
+47 |     np.testing.assert_array_equal(result, image)
+48 |     
+
+================================================================================
 PLIK: tests/test_insertion_deletion.py
 ================================================================================
  1 | import numpy as np
@@ -3235,102 +4129,181 @@ PLIK: tests/test_masks.py
 11 | )
 12 | 
 13 | 
-14 | def make_saliency(seed=0):
-15 |     rng = np.random.RandomState(seed)
-16 |     return rng.uniform(0, 1, (224, 224)).astype(np.float32)
-17 | 
+14 | 
+15 | def make_saliency(seed=0):
+16 |     rng = np.random.RandomState(seed)
+17 |     return rng.uniform(0, 1, (224, 224)).astype(np.float32)
 18 | 
-19 | def test_raw_mask_zero_ratio():
-20 |     sal = make_saliency()
-21 |     mask = create_top_ratio_mask(sal, 0.0)
-22 |     assert mask.max() == 0
-23 | 
+19 | 
+20 | def test_raw_mask_zero_ratio():
+21 |     sal = make_saliency()
+22 |     mask = create_top_ratio_mask(sal, 0.0)
+23 |     assert mask.max() == 0
 24 | 
-25 | def test_raw_mask_full_ratio():
-26 |     sal = make_saliency()
-27 |     mask = create_top_ratio_mask(sal, 1.0)
-28 |     assert mask.min() == 255
-29 | 
+25 | 
+26 | def test_raw_mask_full_ratio():
+27 |     sal = make_saliency()
+28 |     mask = create_top_ratio_mask(sal, 1.0)
+29 |     assert mask.min() == 255
 30 | 
-31 | def test_raw_mask_nominal_ratio():
-32 |     sal = make_saliency()
-33 |     for ratio in [0.1, 0.2, 0.4]:
-34 |         mask = create_top_ratio_mask(sal, ratio)
-35 |         actual = effective_mask_ratio(mask)
-36 |         assert abs(actual - ratio) < 0.02, f"ratio={ratio}, actual={actual}"
-37 | 
+31 | 
+32 | def test_raw_mask_nominal_ratio():
+33 |     sal = make_saliency()
+34 |     for ratio in [0.1, 0.2, 0.4]:
+35 |         mask = create_top_ratio_mask(sal, ratio)
+36 |         actual = effective_mask_ratio(mask)
+37 |         assert abs(actual - ratio) < 0.02, f"ratio={ratio}, actual={actual}"
 38 | 
-39 | def test_morph_mask_larger_or_equal_than_raw():
-40 |     sal = make_saliency()
-41 |     for ratio in [0.1, 0.2, 0.3]:
-42 |         raw = create_top_ratio_mask(sal, ratio)
-43 |         morph = prepare_morph_mask(sal, ratio, closing_kernel=9, dilation_kernel=11)
-44 |         assert effective_mask_ratio(morph) >= effective_mask_ratio(raw)
-45 | 
+39 | 
+40 | def test_morph_mask_larger_or_equal_than_raw():
+41 |     sal = make_saliency()
+42 |     for ratio in [0.1, 0.2, 0.3]:
+43 |         raw = create_top_ratio_mask(sal, ratio)
+44 |         morph = prepare_morph_mask(sal, ratio, closing_kernel=9, dilation_kernel=11)
+45 |         assert effective_mask_ratio(morph) >= effective_mask_ratio(raw)
 46 | 
-47 | def test_larger_kernel_larger_mask():
-48 |     sal = make_saliency()
-49 |     ratio = 0.2
-50 |     morph_small = prepare_morph_mask(sal, ratio, dilation_kernel=3)
-51 |     morph_large = prepare_morph_mask(sal, ratio, dilation_kernel=15)
-52 |     assert effective_mask_ratio(morph_large) >= effective_mask_ratio(morph_small)
+47 | 
+48 | def test_larger_kernel_larger_mask():
+49 |     sal = make_saliency()
+50 |     ratio = 0.2
+51 |     morph_small = prepare_morph_mask(sal, ratio, dilation_kernel=3)
+52 |     morph_large = prepare_morph_mask(sal, ratio, dilation_kernel=15)
+53 |     assert effective_mask_ratio(morph_large) >= effective_mask_ratio(morph_small)
+54 | 
+55 | 
+56 | def test_top_k_exact_budget_with_equal_saliency():
+57 |     saliency = np.ones((10, 10), dtype=np.float32)
+58 |     for ratio in [0.0, 0.1, 0.2, 0.5, 1.0]:
+59 |         mask = create_top_ratio_mask(saliency, ratio)
+60 |         assert np.count_nonzero(mask) == round(ratio * saliency.size)
+61 | 
+62 | 
+63 | def test_top_k_deterministic_with_ties():
+64 |     saliency = np.ones((10, 10), dtype=np.float32)
+65 |     mask1 = create_top_ratio_mask(saliency, 0.2)
+66 |     mask2 = create_top_ratio_mask(saliency, 0.2)
+67 |     np.testing.assert_array_equal(mask1, mask2)
+68 | 
+69 | 
+70 | def test_top_k_masks_are_nested():
+71 |     rng = np.random.default_rng(42)
+72 |     saliency = rng.random((32, 32))
+73 |     previous = np.zeros_like(saliency, dtype=bool)
+74 |     for ratio in np.linspace(0, 1, 21):
+75 |         current = create_top_ratio_mask(saliency, ratio) > 0
+76 |         assert np.all(previous <= current)
+77 |         previous = current
 
 ================================================================================
 PLIK: tests/test_metrics.py
 ================================================================================
- 1 | import numpy as np
- 2 | import pytest
- 3 | import sys
- 4 | import os
- 5 | sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
- 6 | 
- 7 | from src.xai_eval.evaluation.metrics import compute_all_metrics
- 8 | from src.xai_eval.evaluation.stability import delta_tv
- 9 | 
-10 | 
-11 | def test_delta_tv_monotone_zero():
-12 |     curve = np.array([1.0, 0.8, 0.6, 0.4, 0.2])
-13 |     assert delta_tv(curve) == pytest.approx(0.0)
-14 | 
-15 | 
-16 | def test_delta_tv_oscillating():
-17 |     curve = np.array([1.0, 0.7, 0.9, 0.4])
-18 |     # TV = |1.0-0.7| + |0.7-0.9| + |0.9-0.4| = 0.3 + 0.2 + 0.5 = 1.0
-19 |     # monotone = |0.4 - 1.0| = 0.6
-20 |     # deltaTV = 1.0 - 0.6 = 0.4
-21 |     assert delta_tv(curve) == pytest.approx(0.4)
-22 | 
-23 | 
-24 | def test_metrics_keys():
-25 |     n = 11
-26 |     sg = np.linspace(0, 1, n)
-27 |     del_c = np.linspace(0.9, 0.1, n)
-28 |     ins_c = np.linspace(0.1, 0.9, n)
-29 |     m = compute_all_metrics(del_c, ins_c, sg)
-30 |     for key in ["auc_del", "auc_ins", "auc_gap", "dtv_del", "dtv_ins", "dtv_total", "spfs"]:
-31 |         assert key in m
-32 | 
-33 | 
-34 | def test_auc_gap_positive_for_good_xai():
-35 |     n = 11
-36 |     sg = np.linspace(0, 1, n)
-37 |     del_c = np.linspace(0.9, 0.05, n)
-38 |     ins_c = np.linspace(0.05, 0.9, n)
-39 |     m = compute_all_metrics(del_c, ins_c, sg)
-40 |     assert m["auc_gap"] > 0
-41 | 
-42 | 
-43 | def test_spfs_penalized_by_oscillation():
-44 |     n = 11
-45 |     sg = np.linspace(0, 1, n)
-46 |     smooth_del = np.linspace(0.9, 0.1, n)
-47 |     smooth_ins = np.linspace(0.1, 0.9, n)
-48 |     rng = np.random.RandomState(0)
-49 |     noisy_del = smooth_del + rng.uniform(-0.3, 0.3, n)
-50 |     noisy_ins = smooth_ins + rng.uniform(-0.3, 0.3, n)
-51 |     m_smooth = compute_all_metrics(smooth_del, smooth_ins, sg)
-52 |     m_noisy = compute_all_metrics(noisy_del, noisy_ins, sg)
-53 |     assert m_noisy["dtv_total"] >= m_smooth["dtv_total"]
+  1 | import numpy as np
+  2 | import pytest
+  3 | from src.xai_eval.evaluation.metrics import (
+  4 |     curve_auc, delta_tv, compute_all_metrics,
+  5 |     compute_multi_axis_metrics, stability_penalized_faithfulness
+  6 | )
+  7 | 
+  8 | 
+  9 | 
+ 10 | def test_auc_linear_curve():
+ 11 |     x = np.array([0.0, 0.5, 1.0])
+ 12 |     y = np.array([1.0, 0.5, 0.0])
+ 13 |     assert curve_auc(y, x) == pytest.approx(0.5)
+ 14 | 
+ 15 | 
+ 16 | def test_auc_constant_curve():
+ 17 |     x = np.linspace(0, 1, 11)
+ 18 |     y = np.full(11, 0.7)
+ 19 |     assert curve_auc(y, x) == pytest.approx(0.7)
+ 20 | 
+ 21 | 
+ 22 | def test_auc_partial_domain():
+ 23 |     x = np.array([0.0, 0.5, 0.8])
+ 24 |     y = np.ones(3)
+ 25 |     assert curve_auc(y, x) == pytest.approx(0.8)
+ 26 | 
+ 27 | 
+ 28 | def test_auc_rejects_decreasing_axis():
+ 29 |     x = np.array([0.0, 0.6, 0.4, 1.0])
+ 30 |     y = np.array([1.0, 0.7, 0.5, 0.0])
+ 31 |     with pytest.raises(ValueError, match="non-decreasing"):
+ 32 |         curve_auc(y, x)
+ 33 | 
+ 34 | 
+ 35 | def test_auc_rejects_invalid_values():
+ 36 |     with pytest.raises(ValueError, match="NaN or infinite"):
+ 37 |         curve_auc(np.array([1.0, np.nan]), np.array([0.0, 1.0]))
+ 38 | 
+ 39 | 
+ 40 | def test_auc_rejects_out_of_range_ratios():
+ 41 |     with pytest.raises(ValueError, match="within"):
+ 42 |         curve_auc(np.array([1.0, 0.0]), np.array([0.0, 1.1]))
+ 43 | 
+ 44 | 
+ 45 | def test_auc_repeated_ratios():
+ 46 |     x = np.array([0.0, 0.5, 0.5, 1.0])
+ 47 |     y = np.array([1.0, 0.8, 0.2, 0.0])
+ 48 |     assert curve_auc(y, x) == pytest.approx(0.5)
+ 49 | 
+ 50 | 
+ 51 | def test_delta_tv_monotone():
+ 52 |     assert delta_tv(np.array([1.0, 0.8, 0.5, 0.0])) == pytest.approx(0.0)
+ 53 | 
+ 54 | 
+ 55 | def test_delta_tv_oscillating():
+ 56 |     assert delta_tv(np.array([1.0, 0.7, 0.9, 0.4])) == pytest.approx(0.4)
+ 57 | 
+ 58 | 
+ 59 | def test_spfs_zero_lambda():
+ 60 |     assert stability_penalized_faithfulness(0.5, 0.8, 0.0) == pytest.approx(0.5)
+ 61 | 
+ 62 | 
+ 63 | def test_spfs_penalty():
+ 64 |     assert stability_penalized_faithfulness(0.5, 0.8, 1.0) < 0.5
+ 65 | 
+ 66 | 
+ 67 | def test_spfs_rejects_negative_lambda():
+ 68 |     with pytest.raises(ValueError):
+ 69 |         stability_penalized_faithfulness(0.5, 0.8, -1.0)
+ 70 | 
+ 71 | 
+ 72 | def test_standard_metrics():
+ 73 |     x = np.linspace(0, 1, 11)
+ 74 |     deletion = np.linspace(0.9, 0.1, 11)
+ 75 |     insertion = np.linspace(0.1, 0.9, 11)
+ 76 |     result = compute_all_metrics(deletion, insertion, x)
+ 77 |     assert result["auc_del"] == pytest.approx(0.5)
+ 78 |     assert result["auc_ins"] == pytest.approx(0.5)
+ 79 |     assert result["auc_gap"] == pytest.approx(0.0)
+ 80 |     assert result["dtv_total"] == pytest.approx(0.0)
+ 81 | 
+ 82 | 
+ 83 | def test_multi_axis_metrics():
+ 84 |     nominal = np.array([0.0, 0.5, 1.0])
+ 85 |     mask = np.array([0.0, 0.7, 1.0])
+ 86 |     changed = np.array([0.0, 0.4, 0.8])
+ 87 |     deletion = np.array([1.0, 0.5, 0.0])
+ 88 |     insertion = np.array([0.0, 0.5, 1.0])
+ 89 |     result = compute_multi_axis_metrics(deletion, insertion, nominal, mask, changed, nominal)
+ 90 |     assert result["auc_del_nominal"] == pytest.approx(0.5)
+ 91 |     assert result["auc_del_mask"] == pytest.approx(0.6)
+ 92 |     assert result["auc_del_changed"] == pytest.approx(0.4)
+ 93 |     assert result["auc_ins"] == pytest.approx(0.5)
+ 94 |     assert result["deletion_axis_end_changed"] == pytest.approx(0.8)
+ 95 |     assert result["auc_gap_nominal"] == pytest.approx(0.0)
+ 96 |     assert result["auc_gap_mask"] == pytest.approx(-0.1)
+ 97 |     assert result["auc_gap_changed"] == pytest.approx(0.1)
+ 98 | 
+ 99 | 
+100 | def test_multi_axis_reuses_same_scores():
+101 |     x = np.array([0.0, 0.5, 1.0])
+102 |     deletion = np.array([0.9, 0.4, 0.1])
+103 |     insertion = np.array([0.1, 0.5, 0.9])
+104 |     result = compute_multi_axis_metrics(deletion, insertion, x, x, x, x)
+105 |     assert result["auc_del_nominal"] == pytest.approx(result["auc_del_mask"])
+106 |     assert result["auc_del_mask"] == pytest.approx(result["auc_del_changed"])
+107 |     assert result["spfs_nominal"] == pytest.approx(result["spfs_changed"])
 
 ================================================================================
 PLIK: tests/test_reproducibility.py
