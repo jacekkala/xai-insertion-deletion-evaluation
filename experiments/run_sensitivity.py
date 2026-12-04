@@ -93,7 +93,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 "but failed to initialize. Experiment aborted."
             ) from e
 
-    dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"])
+    dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
     sens = cfg["sensitivity"]
     results_path = os.path.join(run_dir, "results.csv")
     results_buffer = []
@@ -155,8 +155,9 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 update_combo_checkpoint(run_dir, [combo_key])
                 total_rows += 1
 
-            except Exception as e:
-                logger.error(f"img_idx={img_idx}: {e}")
+            except Exception:
+                logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+                # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
 
             if total_rows % CHECKPOINT_EVERY == CHECKPOINT_EVERY - 1:
                 append_results_csv(results_buffer, results_path)

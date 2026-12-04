@@ -3,14 +3,22 @@ import numpy as np
 import cv2
 
 
+
 def create_top_ratio_mask(saliency: np.ndarray, ratio: float) -> np.ndarray:
-    """Binary mask of top-ratio pixels by saliency value. Returns uint8, 255=masked."""
-    if ratio <= 0.0:
-        return np.zeros(saliency.shape, dtype=np.uint8)
-    if ratio >= 1.0:
-        return np.ones(saliency.shape, dtype=np.uint8) * 255
-    threshold = np.quantile(saliency, 1.0 - ratio)
-    return (saliency >= threshold).astype(np.uint8) * 255
+    """Return a deterministic binary mask containing exactly round(ratio * N) pixels."""
+    saliency = np.asarray(saliency, dtype=np.float32)
+    if saliency.ndim != 2:
+        raise ValueError(f"Expected a 2D saliency map, got shape {saliency.shape}")
+    if not np.isfinite(saliency).all():
+        raise ValueError("Saliency map contains NaN or infinite values")
+    ratio = float(np.clip(ratio, 0.0, 1.0))
+    n_pixels = saliency.size
+    k = int(round(ratio * n_pixels))
+    mask = np.zeros(n_pixels, dtype=np.uint8)
+    if k > 0:
+        order = np.argsort(-saliency.ravel(), kind="stable")
+        mask[order[:k]] = 255
+    return mask.reshape(saliency.shape)
 
 
 def morphological_close(mask: np.ndarray, kernel_size: int) -> np.ndarray:

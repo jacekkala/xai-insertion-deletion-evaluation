@@ -82,7 +82,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 "but failed to initialize. Experiment aborted."
             ) from e
 
-    dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"])
+    dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
     logger.info(f"Dataset: {len(dataset)} images | To process: {len(dataset) - len(completed)}")
 
     strategies = cfg["perturbation"]["strategies"]
@@ -131,7 +131,12 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
             for xai_name in xai_methods:
                 sal_fn = XAI_REGISTRY[xai_name]
-                sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers, seed=seed)
+                if xai_name == "random_cam":
+                    image_seed = seed + img_idx
+                    sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers, seed=seed, sample_id=img_idx)
+                else:
+                    sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers,)
+
                 flat_idx = np.argsort(sal_i.flatten())[::-1]
 
                 for strat in strategies:
@@ -168,9 +173,10 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
             update_checkpoint(run_dir, [img_basename])
 
-        except Exception as e:
-            logger.error(f"img_idx={img_idx}: {e}")
-
+        except Exception:
+            logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+            # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
+            
         if img_idx % CHECKPOINT_EVERY == CHECKPOINT_EVERY - 1:
             append_results_csv(results_buffer, results_path)
             logger.info(f"Checkpoint at image {img_idx + 1}: {len(results_buffer)} rows flushed")

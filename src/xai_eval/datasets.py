@@ -1,44 +1,44 @@
 from __future__ import annotations
-import os
-import glob
 import csv
 from pathlib import Path
+import numpy as np
 from .models import IMAGENETTE_TO_IMAGENET, IMAGENETTE_NAMES
 
 
-def build_imagenette_dataset(
-    root: str,
-    split: str = "val",
-    n_images: int | None = None,
-) -> list[tuple[str, int, str]]:
-    """Return list of (image_path, imagenet_class_idx, class_name).
 
-    When n_images is set, uses stratified sampling: takes n_images // 10
-    images from each of the 10 classes (rounded down), then fills any
-    remainder from the first classes alphabetically.
-    """
+def build_imagenette_dataset(root: str, split: str = "val", n_images: int | None = None, 
+                             seed: int = 42) -> list[tuple[str, int, str]]:
+    """Build a reproducible class-stratified Imagenette sample."""
+    split_dir = Path(root) / split
+    if not split_dir.is_dir():
+        raise FileNotFoundError(f"Dataset split directory does not exist: {split_dir}")
     per_class: dict[str, list[tuple[str, int, str]]] = {}
-    split_dir = os.path.join(root, split)
-    for folder_name, imagenet_idx in IMAGENETTE_TO_IMAGENET.items():
-        folder_path = os.path.join(split_dir, folder_name)
-        if not os.path.isdir(folder_path):
-            continue
+    for folder_name, imagenet_idx in sorted(IMAGENETTE_TO_IMAGENET.items()):
+        folder_path = split_dir / folder_name
+        if not folder_path.is_dir():
+            raise FileNotFoundError(f"Missing Imagenette class directory: {folder_path}")
+        paths = sorted(str(path) for path in folder_path.glob("*.JPEG"))
+        if not paths:
+            raise FileNotFoundError(f"No JPEG images found in {folder_path}")
         class_name = IMAGENETTE_NAMES[folder_name]
-        jpgs = sorted(glob.glob(os.path.join(folder_path, "*.JPEG")))
-        per_class[folder_name] = [(p, imagenet_idx, class_name) for p in jpgs]
-
+        per_class[folder_name] = [(path, imagenet_idx, class_name) for path in paths]
     if n_images is None:
-        entries = [item for cls in per_class.values() for item in cls]
-        return entries
- 
-    n_classes = len(per_class)
-    base = n_images // n_classes
-    remainder = n_images % n_classes
-
+        return [item for items in per_class.values() for item in items]
+    if n_images <= 0:
+        raise ValueError("n_images must be positive")
+    if n_images > sum(len(items) for items in per_class.values()):
+        raise ValueError("n_images exceeds the number of available images")
+    rng = np.random.default_rng(seed)
+    folders = list(per_class)
+    base, remainder = divmod(n_images, len(folders))
     entries = []
-    for i, (folder_name, items) in enumerate(per_class.items()):
-        quota = base + (1 if i < remainder else 0)
-        entries.extend(items[:quota])
+    for class_idx, folder_name in enumerate(folders):
+        items = per_class[folder_name]
+        quota = base + int(class_idx < remainder)
+        if quota > len(items):
+            raise ValueError(f"Requested {quota} images from {folder_name}, but only {len(items)} are available")
+        selected = rng.choice(len(items), size=quota, replace=False)
+        entries.extend(items[index] for index in sorted(selected))
     return entries
 
 

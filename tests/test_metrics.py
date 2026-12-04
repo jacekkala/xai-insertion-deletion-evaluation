@@ -27,17 +27,17 @@ def test_metrics_keys():
     del_c = np.linspace(0.9, 0.1, n)
     ins_c = np.linspace(0.1, 0.9, n)
     m = compute_all_metrics(del_c, ins_c, sg)
-    for key in ["auc_del", "auc_ins", "oa", "tv_del", "tv_ins", "dtv", "spfs"]:
+    for key in ["auc_del", "auc_ins", "auc_gap", "dtv_del", "dtv_ins", "dtv_total", "spfs"]:
         assert key in m
 
 
-def test_oa_positive_for_good_xai():
+def test_auc_gap_positive_for_good_xai():
     n = 11
     sg = np.linspace(0, 1, n)
     del_c = np.linspace(0.9, 0.05, n)
     ins_c = np.linspace(0.05, 0.9, n)
     m = compute_all_metrics(del_c, ins_c, sg)
-    assert m["oa"] > 0
+    assert m["auc_gap"] > 0
 
 
 def test_spfs_penalized_by_oscillation():
@@ -50,4 +50,4 @@ def test_spfs_penalized_by_oscillation():
     noisy_ins = smooth_ins + rng.uniform(-0.3, 0.3, n)
     m_smooth = compute_all_metrics(smooth_del, smooth_ins, sg)
     m_noisy = compute_all_metrics(noisy_del, noisy_ins, sg)
-    assert m_smooth["spfs"] > m_noisy["spfs"] or m_smooth["dtv"] <= m_noisy["dtv"]
+    assert m_noisy["dtv_total"] >= m_smooth["dtv_total"]

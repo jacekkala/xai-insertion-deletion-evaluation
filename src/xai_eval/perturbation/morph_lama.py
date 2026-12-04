@@ -4,39 +4,31 @@ import cv2
 from PIL import Image
 
 
-def perturb(
-    image: np.ndarray,
-    mask: np.ndarray,
-    lama_model,
-    context_kernel: int = 9,
-    pre_blur: bool = True,
-    image_size: int = 224,
-) -> np.ndarray:
-    """
-    Morph+LaMa: optional context pre-blur around mask boundary, then LaMa inpainting.
-
-    pre_blur softens the border context so LaMa does not see object edges,
-    but only applies to a slightly dilated area — the inpainted region
-    remains exactly `mask`, preserving a fair perturbation budget.
-    """
+def perturb(image: np.ndarray, mask: np.ndarray, lama_model, context_kernel: int = 9, pre_blur: bool = True, 
+            image_size: int | None = None) -> np.ndarray:
+    """Inpaint the explicit mask while preserving all pixels outside it."""
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError(f"Expected an HxWx3 image, got shape {image.shape}")
+    if mask.shape != image.shape[:2]:
+        raise ValueError(f"Mask shape {mask.shape} does not match image shape {image.shape[:2]}")
+    mask = np.where(mask > 0, 255, 0).astype(np.uint8)
     if mask.max() == 0:
         return image.copy()
+    if context_kernel < 1 or context_kernel % 2 == 0:
+        raise ValueError("context_kernel must be a positive odd integer")
     try:
+        model_input = image.copy()
         if pre_blur:
-            k_ctx = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (context_kernel, context_kernel))
-            ctx_mask = cv2.dilate(mask, k_ctx, iterations=1)
-            soft_blur = cv2.GaussianBlur(image, (21, 21), 10)
-            pre_img = image.copy()
-            pre_img[ctx_mask == 255] = soft_blur[ctx_mask == 255]
-        else:
-            pre_img = image
-
-        pil_img = Image.fromarray(pre_img)
-        pil_mask = Image.fromarray(mask)
-        result = lama_model(pil_img, pil_mask)
-        return np.array(result.resize((image_size, image_size))).astype(np.uint8)
-    except Exception as e:
-        raise RuntimeError(
-            f"Morph+LaMa inpainting failed for mask ratio "
-            f"{float((mask > 0).mean()):.4f}"
-        ) from e
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (context_kernel, context_kernel))
+            context_mask = cv2.dilate(mask, kernel, iterations=1)
+            context_ring = (context_mask > 0) & (mask == 0)
+            blurred = cv2.GaussianBlur(image, (21, 21), 10)
+            model_input[context_ring] = blurred[context_ring]
+        generated = np.asarray(lama_model(Image.fromarray(model_input), Image.fromarray(mask)).convert("RGB"), dtype=np.uint8)
+        if generated.shape[:2] != image.shape[:2]:
+            generated = cv2.resize(generated, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_LINEAR)
+        result = image.copy()
+        result[mask > 0] = generated[mask > 0]
+        return result
+    except Exception as exc:
+        raise RuntimeError(f"Morph+LaMa failed for effective mask ratio {(mask > 0).mean():.4f}") from exc
