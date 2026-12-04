@@ -10,20 +10,13 @@ def _validate_curve(scores: np.ndarray, ratios: np.ndarray, name: str) -> tuple[
         raise ValueError(f"{name}: at least two curve points are required")
     if not np.isfinite(y).all() or not np.isfinite(x).all():
         raise ValueError(f"{name}: curve contains NaN or infinite values")
-    order = np.argsort(x, kind="stable")
-    x, y = x[order], y[order]
-    unique_x, inverse = np.unique(x, return_inverse=True)
-    if len(unique_x) != len(x):
-        sums = np.zeros(len(unique_x), dtype=float)
-        counts = np.zeros(len(unique_x), dtype=int)
-        np.add.at(sums, inverse, y)
-        np.add.at(counts, inverse, 1)
-        x, y = unique_x, sums / counts
-    if x[0] < 0.0 or x[-1] > 1.0:
-        raise ValueError(f"{name}: ratio axis must remain within [0, 1], got [{x[0]:.4f}, {x[-1]:.4f}]")
-    return np.clip(x, 0.0, 1.0), y
+    if np.any((x < 0.0) | (x > 1.0)):
+        raise ValueError(f"{name}: ratios must remain within [0, 1]")
+    if np.any(np.diff(x) < -1e-10):
+        raise ValueError(f"{name}: ratios must be non-decreasing")
+    return x, y
 
-def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str) -> float:
+def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str = "curve") -> float:
     x, y = _validate_curve(scores, ratios, name)
     return float(np.trapezoid(y, x))
 
@@ -31,25 +24,30 @@ def delta_tv(curve: np.ndarray) -> float:
     curve = np.asarray(curve, dtype=float)
     if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
         raise ValueError("Curve must be a finite 1D array with at least two points")
-    total_variation = float(np.sum(np.abs(np.diff(curve))))
-    endpoint_change = abs(float(curve[-1] - curve[0]))
-    return max(0.0, total_variation - endpoint_change)
+    tv = float(np.sum(np.abs(np.diff(curve))))
+    endpoint = abs(float(curve[-1] - curve[0]))
+    return max(0.0, tv - endpoint)
 
-def stability_penalized_faithfulness(auc_gap: float, delta_tv_total: float, lambda_: float = 1.0) -> float:
-    if lambda_ < 0:
-        raise ValueError("lambda_ must be non-negative")
-    return float(auc_gap * np.exp(-lambda_ * delta_tv_total))
+def stability_penalized_faithfulness(auc_gap: float, dtv_total: float, lambda_: float = 1.0) -> float:
+    if not np.isfinite(lambda_) or lambda_ < 0:
+        raise ValueError("lambda_ must be finite and non-negative")
+    if not np.isfinite(auc_gap) or not np.isfinite(dtv_total) or dtv_total < 0:
+        raise ValueError("SPFS inputs must be finite and dtv_total non-negative")
+    return float(auc_gap * np.exp(-lambda_ * dtv_total))
 
-def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios: np.ndarray, ins_ratios: np.ndarray | None = None, lam: float = 1.0) -> dict:
+def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios: np.ndarray, 
+                        ins_ratios: np.ndarray | None = None, lam: float = 1.0) -> dict:
     del_curve = np.asarray(del_curve, dtype=float)
     ins_curve = np.asarray(ins_curve, dtype=float)
     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
+    
     auc_del = curve_auc(del_curve, del_ratios, "deletion")
     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
     auc_gap = auc_ins - auc_del
     dtv_del = delta_tv(del_curve)
     dtv_ins = delta_tv(ins_curve)
     dtv_total = dtv_del + dtv_ins
+    
     return {
         "auc_del": auc_del,
         "auc_ins": auc_ins,
@@ -60,20 +58,33 @@ def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios
         "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
     }
 
+def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray, 
+                               mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray, lam: float = 1.0) -> dict:
+    """Calculate three Deletion AUC variants from one set of model predictions."""
+    del_curve = np.asarray(del_curve, dtype=float)
+    ins_curve = np.asarray(ins_curve, dtype=float)
+    nominal_ratios = np.asarray(nominal_ratios, dtype=float)
+    mask_ratios = np.asarray(mask_ratios, dtype=float)
+    changed_ratios = np.asarray(changed_ratios, dtype=float)
+    ins_ratios = np.asarray(ins_ratios, dtype=float)
 
+    auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
+    dtv_del = delta_tv(del_curve)
+    dtv_ins = delta_tv(ins_curve)
+    dtv_total = dtv_del + dtv_ins
+    result = {
+        "auc_ins": auc_ins,
+        "dtv_del": dtv_del,
+        "dtv_ins": dtv_ins,
+        "dtv_total": dtv_total
+    }
 
-# def deletion_auc(ratios: np.ndarray, scores: np.ndarray) -> float:
-#     return float(np.trapezoid(scores, ratios))
+    for name, ratios in [("nominal", nominal_ratios), ("mask", mask_ratios), ("changed", changed_ratios)]:
+        auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
+        auc_gap = auc_ins - auc_del
+        result[f"auc_del_{name}"] = auc_del
+        result[f"auc_gap_{name}"] = auc_gap
+        result[f"spfs_{name}"] = stability_penalized_faithfulness(auc_gap, dtv_total, lam)
+        result[f"deletion_axis_end_{name}"] = float(ratios[-1])
 
-
-# def insertion_auc(ratios: np.ndarray, scores: np.ndarray) -> float:
-#     return float(np.trapezoid(scores, ratios))
-
-
-# def overall_score(ins_auc: float, del_auc: float) -> float:
-#     return ins_auc - del_auc
-
-
-# def spfs(oa: float, delta_tv: float, lambda_: float = 1.0) -> float:
-#     """SPFS: OA penalized exponentially by curve oscillation."""
-#     return float(oa * np.exp(-lambda_ * delta_tv))
+    return result

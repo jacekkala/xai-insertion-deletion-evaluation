@@ -1,53 +1,107 @@
 import numpy as np
 import pytest
-import sys
-import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from src.xai_eval.evaluation.metrics import compute_all_metrics
-from src.xai_eval.evaluation.stability import delta_tv
+from src.xai_eval.evaluation.metrics import (
+    curve_auc, delta_tv, compute_all_metrics,
+    compute_multi_axis_metrics, stability_penalized_faithfulness
+)
 
 
-def test_delta_tv_monotone_zero():
-    curve = np.array([1.0, 0.8, 0.6, 0.4, 0.2])
-    assert delta_tv(curve) == pytest.approx(0.0)
+
+def test_auc_linear_curve():
+    x = np.array([0.0, 0.5, 1.0])
+    y = np.array([1.0, 0.5, 0.0])
+    assert curve_auc(y, x) == pytest.approx(0.5)
+
+
+def test_auc_constant_curve():
+    x = np.linspace(0, 1, 11)
+    y = np.full(11, 0.7)
+    assert curve_auc(y, x) == pytest.approx(0.7)
+
+
+def test_auc_partial_domain():
+    x = np.array([0.0, 0.5, 0.8])
+    y = np.ones(3)
+    assert curve_auc(y, x) == pytest.approx(0.8)
+
+
+def test_auc_rejects_decreasing_axis():
+    x = np.array([0.0, 0.6, 0.4, 1.0])
+    y = np.array([1.0, 0.7, 0.5, 0.0])
+    with pytest.raises(ValueError, match="non-decreasing"):
+        curve_auc(y, x)
+
+
+def test_auc_rejects_invalid_values():
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        curve_auc(np.array([1.0, np.nan]), np.array([0.0, 1.0]))
+
+
+def test_auc_rejects_out_of_range_ratios():
+    with pytest.raises(ValueError, match="within"):
+        curve_auc(np.array([1.0, 0.0]), np.array([0.0, 1.1]))
+
+
+def test_auc_repeated_ratios():
+    x = np.array([0.0, 0.5, 0.5, 1.0])
+    y = np.array([1.0, 0.8, 0.2, 0.0])
+    assert curve_auc(y, x) == pytest.approx(0.5)
+
+
+def test_delta_tv_monotone():
+    assert delta_tv(np.array([1.0, 0.8, 0.5, 0.0])) == pytest.approx(0.0)
 
 
 def test_delta_tv_oscillating():
-    curve = np.array([1.0, 0.7, 0.9, 0.4])
-    # TV = |1.0-0.7| + |0.7-0.9| + |0.9-0.4| = 0.3 + 0.2 + 0.5 = 1.0
-    # monotone = |0.4 - 1.0| = 0.6
-    # deltaTV = 1.0 - 0.6 = 0.4
-    assert delta_tv(curve) == pytest.approx(0.4)
+    assert delta_tv(np.array([1.0, 0.7, 0.9, 0.4])) == pytest.approx(0.4)
 
 
-def test_metrics_keys():
-    n = 11
-    sg = np.linspace(0, 1, n)
-    del_c = np.linspace(0.9, 0.1, n)
-    ins_c = np.linspace(0.1, 0.9, n)
-    m = compute_all_metrics(del_c, ins_c, sg)
-    for key in ["auc_del", "auc_ins", "auc_gap", "dtv_del", "dtv_ins", "dtv_total", "spfs"]:
-        assert key in m
+def test_spfs_zero_lambda():
+    assert stability_penalized_faithfulness(0.5, 0.8, 0.0) == pytest.approx(0.5)
 
 
-def test_auc_gap_positive_for_good_xai():
-    n = 11
-    sg = np.linspace(0, 1, n)
-    del_c = np.linspace(0.9, 0.05, n)
-    ins_c = np.linspace(0.05, 0.9, n)
-    m = compute_all_metrics(del_c, ins_c, sg)
-    assert m["auc_gap"] > 0
+def test_spfs_penalty():
+    assert stability_penalized_faithfulness(0.5, 0.8, 1.0) < 0.5
 
 
-def test_spfs_penalized_by_oscillation():
-    n = 11
-    sg = np.linspace(0, 1, n)
-    smooth_del = np.linspace(0.9, 0.1, n)
-    smooth_ins = np.linspace(0.1, 0.9, n)
-    rng = np.random.RandomState(0)
-    noisy_del = smooth_del + rng.uniform(-0.3, 0.3, n)
-    noisy_ins = smooth_ins + rng.uniform(-0.3, 0.3, n)
-    m_smooth = compute_all_metrics(smooth_del, smooth_ins, sg)
-    m_noisy = compute_all_metrics(noisy_del, noisy_ins, sg)
-    assert m_noisy["dtv_total"] >= m_smooth["dtv_total"]
+def test_spfs_rejects_negative_lambda():
+    with pytest.raises(ValueError):
+        stability_penalized_faithfulness(0.5, 0.8, -1.0)
+
+
+def test_standard_metrics():
+    x = np.linspace(0, 1, 11)
+    deletion = np.linspace(0.9, 0.1, 11)
+    insertion = np.linspace(0.1, 0.9, 11)
+    result = compute_all_metrics(deletion, insertion, x)
+    assert result["auc_del"] == pytest.approx(0.5)
+    assert result["auc_ins"] == pytest.approx(0.5)
+    assert result["auc_gap"] == pytest.approx(0.0)
+    assert result["dtv_total"] == pytest.approx(0.0)
+
+
+def test_multi_axis_metrics():
+    nominal = np.array([0.0, 0.5, 1.0])
+    mask = np.array([0.0, 0.7, 1.0])
+    changed = np.array([0.0, 0.4, 0.8])
+    deletion = np.array([1.0, 0.5, 0.0])
+    insertion = np.array([0.0, 0.5, 1.0])
+    result = compute_multi_axis_metrics(deletion, insertion, nominal, mask, changed, nominal)
+    assert result["auc_del_nominal"] == pytest.approx(0.5)
+    assert result["auc_del_mask"] == pytest.approx(0.6)
+    assert result["auc_del_changed"] == pytest.approx(0.4)
+    assert result["auc_ins"] == pytest.approx(0.5)
+    assert result["deletion_axis_end_changed"] == pytest.approx(0.8)
+    assert result["auc_gap_nominal"] == pytest.approx(0.0)
+    assert result["auc_gap_mask"] == pytest.approx(-0.1)
+    assert result["auc_gap_changed"] == pytest.approx(0.1)
+
+
+def test_multi_axis_reuses_same_scores():
+    x = np.array([0.0, 0.5, 1.0])
+    deletion = np.array([0.9, 0.4, 0.1])
+    insertion = np.array([0.1, 0.5, 0.9])
+    result = compute_multi_axis_metrics(deletion, insertion, x, x, x, x)
+    assert result["auc_del_nominal"] == pytest.approx(result["auc_del_mask"])
+    assert result["auc_del_mask"] == pytest.approx(result["auc_del_changed"])
+    assert result["spfs_nominal"] == pytest.approx(result["spfs_changed"])

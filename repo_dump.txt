@@ -88,7 +88,7 @@ PLIK: configs/main_experiment.yaml
  5 | dataset:
  6 |   name: imagenette
  7 |   split: val
- 8 |   n_images: 500
+ 8 |   n_images: 10
  9 |   correct_predictions_only: true
 10 |   min_confidence: 0.5
 11 | 
@@ -110,8 +110,8 @@ PLIK: configs/main_experiment.yaml
 27 |     - morph_lama
 28 | 
 29 | evaluation:
-30 |   steps: 21
-31 |   use_effective_mask_ratio: true
+30 |   steps: 5
+31 |   use_effective_mask_ratio: false
 32 | 
 33 | metrics:
 34 |   insertion_auc: true
@@ -2501,8 +2501,8 @@ PLIK: src/xai_eval/evaluation/metrics.py
 19 |         np.add.at(sums, inverse, y)
 20 |         np.add.at(counts, inverse, 1)
 21 |         x, y = unique_x, sums / counts
-22 |     if x[0] > 0.0 or x[-1] < 1.0:
-23 |         raise ValueError(f"{name}: ratio axis must cover [0, 1], got [{x:.4f}, {x[-1]:.4f}]")
+22 |     if x[0] < 0.0 or x[-1] > 1.0:
+23 |         raise ValueError(f"{name}: ratio axis must remain within [0, 1], got [{x[0]:.4f}, {x[-1]:.4f}]")
 24 |     return np.clip(x, 0.0, 1.0), y
 25 | 
 26 | def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str) -> float:
@@ -3307,17 +3307,17 @@ PLIK: tests/test_metrics.py
 27 |     del_c = np.linspace(0.9, 0.1, n)
 28 |     ins_c = np.linspace(0.1, 0.9, n)
 29 |     m = compute_all_metrics(del_c, ins_c, sg)
-30 |     for key in ["auc_del", "auc_ins", "oa", "tv_del", "tv_ins", "dtv", "spfs"]:
+30 |     for key in ["auc_del", "auc_ins", "auc_gap", "dtv_del", "dtv_ins", "dtv_total", "spfs"]:
 31 |         assert key in m
 32 | 
 33 | 
-34 | def test_oa_positive_for_good_xai():
+34 | def test_auc_gap_positive_for_good_xai():
 35 |     n = 11
 36 |     sg = np.linspace(0, 1, n)
 37 |     del_c = np.linspace(0.9, 0.05, n)
 38 |     ins_c = np.linspace(0.05, 0.9, n)
 39 |     m = compute_all_metrics(del_c, ins_c, sg)
-40 |     assert m["oa"] > 0
+40 |     assert m["auc_gap"] > 0
 41 | 
 42 | 
 43 | def test_spfs_penalized_by_oscillation():
@@ -3330,7 +3330,7 @@ PLIK: tests/test_metrics.py
 50 |     noisy_ins = smooth_ins + rng.uniform(-0.3, 0.3, n)
 51 |     m_smooth = compute_all_metrics(smooth_del, smooth_ins, sg)
 52 |     m_noisy = compute_all_metrics(noisy_del, noisy_ins, sg)
-53 |     assert m_smooth["spfs"] > m_noisy["spfs"] or m_smooth["dtv"] <= m_noisy["dtv"]
+53 |     assert m_noisy["dtv_total"] >= m_smooth["dtv_total"]
 
 ================================================================================
 PLIK: tests/test_reproducibility.py
