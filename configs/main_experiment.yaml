@@ -28,7 +28,7 @@ perturbation:
 
 evaluation:
   steps: 5
-  use_effective_mask_ratio: true
+  use_effective_mask_ratio: false
 
 metrics:
   insertion_auc: true
