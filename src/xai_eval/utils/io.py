@@ -128,19 +128,19 @@ def upsert_results_csv(rows: list[dict], path: str, key_fields: list[str]) -> No
             os.unlink(temp_path)
 
 
-    def load_completed_from_results(path: str, expected_values: list[str], group_field: str = "img_path", value_field: str = "fill_strategy") -> set[str]:
-        if not Path(path).exists():
-            return set()
-        expected = set(expected_values)
-        if not expected:
-            return set()
-        groups = {}
-        with open(path, newline="", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            required = {group_field, value_field}
-            if not required.issubset(reader.fieldnames or []):
-                raise ValueError(f"Missing required columns in {path}: {required}")
-            for row in reader:
-                key = row[group_field]
-                groups.setdefault(key, set()).add(row[value_field])
-        return {key for key, values in groups.items() if values == expected}
+def load_completed_from_results(path: str, expected_values: list[str], group_field: str = "img_path", value_field: str = "fill_strategy") -> set[str]:
+    if not Path(path).exists():
+        return set()
+    expected = set(expected_values)
+    if not expected:
+        return set()
+    groups = {}
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        required = {group_field, value_field}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError(f"Missing required columns in {path}: {required}")
+        for row in reader:
+            key = row[group_field]
+            groups.setdefault(key, set()).add(row[value_field])
+    return {key for key, values in groups.items() if values == expected}
