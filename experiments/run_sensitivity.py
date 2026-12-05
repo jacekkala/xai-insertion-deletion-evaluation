@@ -27,10 +27,8 @@ from src.xai_eval.preprocessing import load_image
 from src.xai_eval.datasets import build_imagenette_dataset
 from src.xai_eval.xai import gradcam
 from src.xai_eval.perturbation import masks as mask_utils
-from src.xai_eval.perturbation import morph_lama
+from src.xai_eval.perturbation import blur, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
-
-CHECKPOINT_EVERY = 50
 
 
 def load_completed_combos(run_dir: str) -> set:
@@ -60,13 +58,20 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     set_all_seeds(cfg["experiment"]["seed"])
 
     if resume_dir:
-        run_dir = resume_dir
-        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        run_dir = os.path.abspath(resume_dir)
+        if not Path(run_dir).is_dir():
+            raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
+        saved_config = Path(run_dir) / "config.yaml"
+        if not saved_config.is_file():
+            raise FileNotFoundError(f"Resume configuration not found: {saved_config}")
+        if load_config(str(saved_config)) != cfg:
+            raise ValueError("Resume configuration differs from the original experiment")
     else:
         run_dir = make_run_dir(os.path.join(output_root, "sensitivity"), cfg["experiment"]["name"])
 
     logger = setup_logger("sensitivity", os.path.join(run_dir, "run.log"))
-    save_config(cfg, os.path.join(run_dir, "config.yaml"))
+    if not resume_dir:
+        save_config(cfg, os.path.join(run_dir, "config.yaml"))
 
     completed = load_completed_combos(run_dir)
     if completed:
@@ -75,28 +80,19 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     model, target_layers = load_model(cfg["model"]["architecture"], device)
     preprocess = get_preprocess()
 
-    lama_required = any(
-        s in {"raw_lama", "morph_lama"}
-        for s in cfg["perturbation"]["strategies"]
-    )
-
-    lama_model = None
-
-    if lama_required:
-        try:
-            from simple_lama_inpainting import SimpleLama
-            lama_model = SimpleLama(device=device)
-            logger.info("LaMa loaded successfully")
-        except Exception as e:
-            raise RuntimeError(
-                "LaMa is required by the configured perturbation strategies "
-                "but failed to initialize. Experiment aborted."
-            ) from e
+    try:
+        from simple_lama_inpainting import SimpleLama
+        lama_model = SimpleLama(device=device)
+        logger.info("LaMa loaded successfully")
+    except Exception as e:
+        raise RuntimeError("LaMa initialization failed. Sensitivity experiment aborted.") from e
 
     dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
     sens = cfg["sensitivity"]
+    morph_cfg = cfg.get("morph_lama", {})
+    closing_kernel = morph_cfg.get("closing_kernel", 9)
+    use_pre_blur = morph_cfg.get("pre_blur", True)
     results_path = os.path.join(run_dir, "results.csv")
-    results_buffer = []
     total_rows = 0
 
     combos = list(product(
@@ -123,13 +119,13 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 orig_conf = get_confidence(tensor_i, imagenet_cls, model)
                 sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
                 flat_idx = np.argsort(sal_i.flatten())[::-1]
-                bg = np.zeros_like(rgb_i)
+                bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
                 del_imgs, ins_imgs = [], []
                 for ratio in steps_grid:
-                    mask = mask_utils.prepare_morph_mask(sal_i, float(ratio), dilation_kernel=dil_k)
+                    mask = mask_utils.prepare_morph_mask(sal_i, float(ratio), closing_kernel=closing_kernel, dilation_kernel=dil_k)
                     del_imgs.append(
-                        morph_lama.perturb(rgb_i, mask, lama_model) if mask.max() > 0 and ratio > 0 else rgb_i.copy()
+                        morph_lama.perturb(rgb_i, mask, lama_model, context_kernel=closing_kernel, pre_blur=use_pre_blur) if mask.max() > 0 and ratio > 0 else rgb_i.copy()
                     )
                     ins_img = bg.copy()
                     if ratio > 0:
@@ -146,29 +142,26 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     steps_grid,
                     lam=lam,
                 )
-                results_buffer.append({
+                row = {
                     "img_idx": img_idx, "img_path": os.path.basename(img_path),
                     "class_name": class_name, "orig_conf": orig_conf,
                     "dilation_kernel": dil_k, "n_steps": n_steps, "lambda": lam, "seed": seed,
                     **m,
-                })
+                }
+                append_results_csv([row], results_path)
                 update_combo_checkpoint(run_dir, [combo_key])
+                completed.add(combo_key)
                 total_rows += 1
 
             except Exception:
                 logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
                 # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
 
-            if total_rows % CHECKPOINT_EVERY == CHECKPOINT_EVERY - 1:
-                append_results_csv(results_buffer, results_path)
-                logger.info(f"Checkpoint: {total_rows} total rows flushed")
-                results_buffer = []
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
-    if results_buffer:
-        append_results_csv(results_buffer, results_path)
-    logger.info(f"Done. {total_rows} rows → {results_path}")
+    logger.info(f"Done. {total_rows} new rows -> {results_path}")
+    return results_path
 
 
 def main():

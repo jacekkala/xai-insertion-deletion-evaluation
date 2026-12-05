@@ -4,7 +4,7 @@ import csv
 import subprocess
 from pathlib import Path
 from datetime import datetime
-
+import tempfile
 import numpy as np
 from PIL import Image
 
@@ -81,3 +81,48 @@ def update_checkpoint(run_dir: str, new_paths: list) -> None:
             writer.writeheader()
         for p in new_paths:
             writer.writerow({"img_path": p})
+
+
+def upsert_results_csv(rows: list[dict], path: str, key_fields: list[str]) -> None:
+    if not rows:
+        return
+    if not key_fields:
+        raise ValueError("key_fields cannot be empty")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = list(rows[0].keys())
+    if any(set(row) != set(fieldnames) for row in rows):
+        raise ValueError("Inconsistent columns in input rows")
+    if any(key not in fieldnames for key in key_fields):
+        raise ValueError("Missing key fields in input rows")
+
+    existing = []
+    if target.exists():
+        with open(target, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if set(reader.fieldnames or []) != set(fieldnames):
+                raise ValueError("CSV schema mismatch")
+            existing = list(reader)
+
+    def row_key(row):
+        return tuple(str(row[key]) for key in key_fields)
+
+    merged = {}
+    for row in existing:
+        merged[row_key(row)] = row
+    for row in rows:
+        merged[row_key(row)] = row
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False) as f:
+            temp_path = f.name
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(merged.values())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, target)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
