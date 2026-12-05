@@ -88,6 +88,7 @@ from src.xai_eval.evaluation.insertion_deletion import compute_curves
 from src.xai_eval.evaluation.residual_information import (
     residual_confidence,
 )
+from src.xai_eval.utils.lama import load_lama
 
 
 XAI_REGISTRY: dict[str, Callable] = {
@@ -212,11 +213,8 @@ def initialize_lama(
         return None
 
     try:
-        from simple_lama_inpainting import SimpleLama
-
-        lama_model = SimpleLama(device=device)
+        lama_model = load_lama(device=device)
         logger.info("LaMa loaded successfully.")
-
         return lama_model
 
     except Exception as exc:

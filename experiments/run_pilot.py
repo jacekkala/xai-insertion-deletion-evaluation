@@ -31,6 +31,8 @@ from src.xai_eval.xai import gradcam
 from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
+from src.xai_eval.utils.lama import load_lama
+
 
 
 def get_perturb_fn(strategy: str, lama_model, cfg: dict):
@@ -94,8 +96,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     if lama_required:
         try:
-            from simple_lama_inpainting import SimpleLama
-            lama_model = SimpleLama(device=device)
+            lama_model = load_lama(device=device)
             logger.info("LaMa loaded successfully")
         except Exception as e:
             raise RuntimeError(
