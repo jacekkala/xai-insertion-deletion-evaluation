@@ -32,8 +32,6 @@ from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
 
-CHECKPOINT_EVERY = 25
-
 
 def get_perturb_fn(strategy: str, lama_model, cfg: dict):
     morph_cfg = cfg.get("morph_lama", {})
@@ -113,7 +111,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     n_steps = cfg["evaluation"]["steps"]
     lam = cfg["spfs"]["lambda"]
     results_path = os.path.join(run_dir, "results.csv")
-    results_buffer = []
 
     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
         img_basename = os.path.basename(img_path)
@@ -121,6 +118,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             continue
 
         try:
+            image_results = []
             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
             orig_conf = get_confidence(tensor_i, imagenet_cls, model)
             with torch.no_grad():
@@ -157,7 +155,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     steps_grid,
                     lam=lam,
                 )
-                results_buffer.append({
+                image_results.append({
                     "img_idx": img_idx,
                     "img_path": img_basename,
                     "class_name": class_name,
@@ -170,23 +168,22 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     **m,
                 })
 
+            if len(image_results) != len(strategies):
+                raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{len(strategies)}")
+            append_results_csv(image_results, results_path)
             update_checkpoint(run_dir, [img_basename])
+            completed.add(img_basename)
 
         except Exception:
             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
             # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
 
-        if img_idx % CHECKPOINT_EVERY == CHECKPOINT_EVERY - 1:
-            append_results_csv(results_buffer, results_path)
-            logger.info(f"Checkpoint at image {img_idx + 1}: {len(results_buffer)} rows flushed")
-            results_buffer = []
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-    if results_buffer:
-        append_results_csv(results_buffer, results_path)
-    logger.info(f"Done → {results_path}")
-    return results_buffer
+        logger.info(f"Done -> {results_path}")
+
+    return results_path
 
 
 def main():
