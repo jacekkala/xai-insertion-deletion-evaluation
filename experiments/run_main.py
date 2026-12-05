@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import yaml
 import os
 import sys
 from pathlib import Path
@@ -367,6 +368,17 @@ def normalize_path_key(path: str) -> str:
     return os.path.basename(path)
 
 
+def validate_resume_config(cfg: dict, run_dir: str) -> None:
+    """Prevent resuming an experiment with a different configuration."""
+    config_path = Path(run_dir) / "config.yaml"
+    if not config_path.exists():
+        raise FileNotFoundError(f"Cannot resume: original configuration not found: {config_path}")
+    with open(config_path, encoding="utf-8") as f:
+        original_cfg = yaml.safe_load(f)
+    if original_cfg != cfg:
+        raise ValueError("Cannot resume experiment: configuration differs from the original run.")
+    
+
 def run(
     cfg: dict,
     data_root: str,
@@ -386,26 +398,19 @@ def run(
 
     if resume_dir:
         run_dir = os.path.abspath(resume_dir)
-        Path(run_dir).mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        if not Path(run_dir).is_dir():
+            raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
+        validate_resume_config(cfg, run_dir)
     else:
-        run_dir = make_run_dir(
-            os.path.join(output_root, "main"),
-            cfg["experiment"]["name"],
+        run_dir = make_run_dir(os.path.join(output_root, "main"), cfg["experiment"]["name"])
+
+        logger = setup_logger(
+            "main",
+            os.path.join(run_dir, "run.log"),
         )
 
-    logger = setup_logger(
-        "main",
-        os.path.join(run_dir, "run.log"),
-    )
-
-    save_config(
-        cfg,
-        os.path.join(run_dir, "config.yaml"),
-    )
-
+    if not resume_dir:
+        save_config(cfg, os.path.join(run_dir, "config.yaml"))
     save_environment(run_dir)
 
     logger.info(
