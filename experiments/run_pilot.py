@@ -20,8 +20,8 @@ from tqdm import tqdm
 from src.xai_eval.utils.config import load_config, save_config
 from src.xai_eval.utils.seeds import set_all_seeds
 from src.xai_eval.utils.io import (
-    make_run_dir, save_environment, append_results_csv,
-    load_completed_paths, update_checkpoint,
+    make_run_dir, save_environment, upsert_results_csv,
+    load_completed_from_results, update_checkpoint,
 )
 from src.xai_eval.utils.logging import setup_logger
 from src.xai_eval.models import load_model, get_preprocess, get_confidence, get_confidence_batch
@@ -81,10 +81,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     save_environment(run_dir)
     logger.info(f"Device: {device} | Run: {run_dir}")
 
-    completed = load_completed_paths(run_dir)
-    if completed:
-        logger.info(f"Resuming: {len(completed)} images already completed")
-
     model, target_layers = load_model(cfg["model"]["architecture"], device)
     preprocess = get_preprocess()
     logger.info("Model loaded")
@@ -109,12 +105,16 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
     save_manifest(dataset, os.path.join(run_dir, "manifest.csv"))
-    logger.info(f"Dataset: {len(dataset)} images | To process: {len(dataset) - len(completed)}")
+    logger.info(f"Dataset: {len(dataset)} images")
 
     strategies = cfg["perturbation"]["strategies"]
     n_steps = cfg["evaluation"]["steps"]
     lam = cfg["spfs"]["lambda"]
     results_path = os.path.join(run_dir, "results.csv")
+    completed = load_completed_from_results(results_path, strategies)
+    remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
+    logger.info(f"Images remaining: {remaining}")
+    logger.info(f"Completed images found in results.csv: {len(completed)}")
 
     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
         img_basename = os.path.basename(img_path)
@@ -172,7 +172,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
             if len(image_results) != len(strategies):
                 raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{len(strategies)}")
-            append_results_csv(image_results, results_path)
+            upsert_results_csv(image_results, results_path, ["img_path", "xai_method", "fill_strategy"])
             update_checkpoint(run_dir, [img_basename])
             completed.add(img_basename)
 

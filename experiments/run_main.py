@@ -500,12 +500,11 @@ def run(
         )
     )
 
-    # "changed" is the recommended option because it includes all
-    # actually modified pixels, including Morph+LaMa context pre-blur.
-    effective_ratio_type = (
-        cfg["evaluation"]
-        .get("effective_ratio_type", "changed")
-    )
+    # "changed" measures pixels actually modified in the final output.
+    # Morph+LaMa context pre-blur affects LaMa input only, not the final
+    # image outside the inpainting mask.
+    effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "changed")
+
 
     if effective_ratio_type not in {"mask", "changed"}:
         raise ValueError(
@@ -818,6 +817,19 @@ def run(
                         dtype=float,
                     )
 
+                    context_ratio = 0.0
+                    if strategy == "morph_lama":
+                        context_kernel = morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9))
+                        context_ratios = [
+                            mask_utils.context_modified_ratio(
+                                mask_dispatch(strategy, sal_i, float(ratio)),
+                                context_kernel=context_kernel,
+                                pre_blur=morph_cfg.get("pre_blur", True)
+                            )
+                            for ratio in curves["nominal_ratios"]
+                        ]
+                        context_ratio = float(np.mean(context_ratios))
+
                     deletion_changed_ratios = np.asarray(
                         curves["deletion_changed_ratios"],
                         dtype=float,
@@ -926,6 +938,7 @@ def run(
                         "mean_changed_ratio": float(
                             deletion_changed_ratios.mean()
                         ),
+                        "mean_context_modified_ratio": context_ratio,
                         "max_effective_mask_ratio": float(
                             deletion_mask_ratios.max()
                         ),

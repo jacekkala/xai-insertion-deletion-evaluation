@@ -6,7 +6,8 @@ from PIL import Image
 
 def perturb(image: np.ndarray, mask: np.ndarray, lama_model, context_kernel: int = 9, pre_blur: bool = True, 
             image_size: int | None = None) -> np.ndarray:
-    """Inpaint the explicit mask while preserving all pixels outside it."""
+    """ Apply morphology-guided LaMa inpainting. Optional pre-blur modifies the context ring in the image passed to LaMa. 
+    The final output replaces pixels only inside the explicit inpainting mask. Pixels outside the mask remain identical to the original image. """
     if image.ndim != 3 or image.shape[2] != 3:
         raise ValueError(f"Expected an HxWx3 image, got shape {image.shape}")
     if mask.shape != image.shape[:2]:

@@ -73,3 +73,16 @@ def changed_pixel_ratio(
     )
     changed = np.any(diff > tolerance, axis=2)
     return float(changed.mean())
+
+
+def context_modified_ratio(mask: np.ndarray, context_kernel: int = 9, pre_blur: bool = True) -> float:
+    """Fraction of pixels in the context ring modified before LaMa inference."""
+    if not pre_blur or not np.any(mask):
+        return 0.0
+    if context_kernel < 1 or context_kernel % 2 == 0:
+        raise ValueError("context_kernel must be a positive odd integer")
+    binary_mask = np.where(mask > 0, 255, 0).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (context_kernel, context_kernel))
+    context_mask = cv2.dilate(binary_mask, kernel, iterations=1)
+    context_ring = (context_mask > 0) & (binary_mask == 0)
+    return float(context_ring.mean())
