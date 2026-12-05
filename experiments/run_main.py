@@ -398,19 +398,32 @@ def run(
 
     if resume_dir:
         run_dir = os.path.abspath(resume_dir)
-        if not Path(run_dir).is_dir():
-            raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
-        validate_resume_config(cfg, run_dir)
-    else:
-        run_dir = make_run_dir(os.path.join(output_root, "main"), cfg["experiment"]["name"])
 
-        logger = setup_logger(
-            "main",
-            os.path.join(run_dir, "run.log"),
+        if not Path(run_dir).is_dir():
+            raise FileNotFoundError(
+                f"Resume directory does not exist: {run_dir}"
+            )
+
+        validate_resume_config(cfg, run_dir)
+
+    else:
+        run_dir = make_run_dir(
+            os.path.join(output_root, "main"),
+            cfg["experiment"]["name"],
         )
 
+    # Initialize logger for both new and resumed runs.
+    logger = setup_logger(
+        "main",
+        os.path.join(run_dir, "run.log"),
+    )
+
     if not resume_dir:
-        save_config(cfg, os.path.join(run_dir, "config.yaml"))
+        save_config(
+            cfg,
+            os.path.join(run_dir, "config.yaml"),
+        )
+
     save_environment(run_dir)
 
     logger.info(
