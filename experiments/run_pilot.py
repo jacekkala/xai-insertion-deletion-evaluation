@@ -67,13 +67,17 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     set_all_seeds(cfg["experiment"]["seed"])
 
     if resume_dir:
-        run_dir = resume_dir
-        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        run_dir = os.path.abspath(resume_dir)
+        if not Path(run_dir).is_dir():
+            raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
+        from experiments.run_main import validate_resume_config
+        validate_resume_config(cfg, run_dir)
     else:
         run_dir = make_run_dir(os.path.join(output_root, "pilot"), cfg["experiment"]["name"])
 
     logger = setup_logger("pilot", os.path.join(run_dir, "run.log"))
-    save_config(cfg, os.path.join(run_dir, "config.yaml"))
+    if not resume_dir:
+        save_config(cfg, os.path.join(run_dir, "config.yaml"))
     save_environment(run_dir)
     logger.info(f"Device: {device} | Run: {run_dir}")
 
@@ -127,12 +131,10 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
             flat_idx = np.argsort(sal_i.flatten())[::-1]
             steps_grid = np.linspace(0.0, 1.0, n_steps)
+            bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
             for strat in strategies:
                 perturb_fn = get_perturb_fn(strat, lama_model, cfg)
-                bg = np.zeros_like(rgb_i) if strat == "zeros" else blur.perturb(
-                    rgb_i, np.ones(rgb_i.shape[:2], dtype=np.uint8) * 255
-                )
 
                 del_imgs, ins_imgs = [], []
                 for ratio in steps_grid:
@@ -181,7 +183,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        logger.info(f"Done -> {results_path}")
+    logger.info(f"Done -> {results_path}")
 
     return results_path
 

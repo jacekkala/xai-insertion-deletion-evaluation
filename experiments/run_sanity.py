@@ -32,7 +32,6 @@ from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
 
-CHECKPOINT_EVERY = 25
 
 XAI_REGISTRY = {
     "gradcam": gradcam.generate_saliency,
@@ -47,10 +46,22 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     set_all_seeds(cfg["experiment"]["seed"])
 
     if resume_dir:
-        run_dir = resume_dir
-        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        run_dir = os.path.abspath(resume_dir)
+        if not Path(run_dir).is_dir():
+            raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
+        saved_config = Path(run_dir) / "config.yaml"
+        if not saved_config.is_file():
+            raise FileNotFoundError(f"Resume configuration not found: {saved_config}")
+        if load_config(str(saved_config)) != cfg:
+            raise ValueError("Resume configuration differs from the original experiment")
     else:
         run_dir = make_run_dir(os.path.join(output_root, "sanity"), cfg["experiment"]["name"])
+
+    logger = setup_logger("sanity", os.path.join(run_dir, "run.log"))
+    if not resume_dir:
+        save_config(cfg, os.path.join(run_dir, "config.yaml"))
+    save_environment(run_dir)
+    logger.info(f"Device: {device} | Run: {run_dir}")
 
     logger = setup_logger("sanity", os.path.join(run_dir, "run.log"))
     save_config(cfg, os.path.join(run_dir, "config.yaml"))
@@ -93,7 +104,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     steps_grid = np.linspace(0.0, 1.0, n_steps)
     seed = cfg["experiment"]["seed"]
     results_path = os.path.join(run_dir, "results.csv")
-    results_buffer = []
 
     def perturb_dispatch(strategy, img, mask):
         if strategy == "zeros":
@@ -118,31 +128,30 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         img_basename = os.path.basename(img_path)
         if img_basename in completed:
             continue
-
         try:
+            image_results = []
             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
             orig_conf = get_confidence(tensor_i, imagenet_cls, model)
             with torch.no_grad():
                 pred_cls = int(model(tensor_i).argmax(dim=1))
 
             if cfg["dataset"].get("correct_predictions_only") and pred_cls != imagenet_cls:
+                logger.info(f"Skipping incorrect prediction: {img_basename}")
                 update_checkpoint(run_dir, [img_basename])
+                completed.add(img_basename)
                 continue
 
             for xai_name in xai_methods:
                 sal_fn = XAI_REGISTRY[xai_name]
                 if xai_name == "random_cam":
-                    image_seed = seed + img_idx
                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers, seed=seed, sample_id=img_idx)
                 else:
                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers,)
 
                 flat_idx = np.argsort(sal_i.flatten())[::-1]
-
+                bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+                
                 for strat in strategies:
-                    bg = np.zeros_like(rgb_i) if strat == "zeros" else blur.perturb(
-                        rgb_i, np.ones(rgb_i.shape[:2], dtype=np.uint8) * 255
-                    )
                     del_imgs, ins_imgs = [], []
                     for ratio in steps_grid:
                         mask = mask_dispatch(strat, sal_i, float(ratio))
@@ -164,29 +173,27 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                         steps_grid,
                         lam=lam,
                     )
-                    results_buffer.append({
+                    image_results.append({
                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,
                         "xai_method": xai_name, "fill_strategy": strat,
                         **m,
                     })
 
+            expected_rows = len(xai_methods) * len(strategies)
+            if len(image_results) != expected_rows:
+                raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{expected_rows}")
+            append_results_csv(image_results, results_path)
             update_checkpoint(run_dir, [img_basename])
+            completed.add(img_basename)
 
         except Exception:
             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
-            # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
-            
-        if img_idx % CHECKPOINT_EVERY == CHECKPOINT_EVERY - 1:
-            append_results_csv(results_buffer, results_path)
-            logger.info(f"Checkpoint at image {img_idx + 1}: {len(results_buffer)} rows flushed")
-            results_buffer = []
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-    if results_buffer:
-        append_results_csv(results_buffer, results_path)
-    logger.info(f"Done → {results_path}")
+    logger.info(f"Done -> {results_path}")
+    return results_path
 
 
 def main():
