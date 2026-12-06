@@ -46,7 +46,7 @@ def get_perturb_fn(strategy: str, lama_model, cfg: dict):
     elif strategy == "morph_lama":
         return lambda img, mask: morph_lama.perturb(
             img, mask, lama_model,
-            context_kernel=morph_cfg.get("closing_kernel", 9),
+            context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
             pre_blur=morph_cfg.get("pre_blur", True),
         )
     else:
@@ -99,6 +99,8 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     strategies = cfg["perturbation"]["strategies"]
     n_steps = cfg["evaluation"]["steps"]
+    use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    primary_axis = "mask" if use_effective_ratio else "nominal"
     results_path = os.path.join(run_dir, "results.csv")
     completed = load_completed_from_results(results_path, strategies) | load_completed_paths(run_dir)
     remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
@@ -155,7 +157,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
-                    axis="mask",
+                    axis=primary_axis,
                 )
                 image_results.append({
                     "img_idx": img_idx,

@@ -96,6 +96,8 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     strategies = cfg["perturbation"]["strategies"]
     xai_methods = cfg["xai"]["methods"]
     n_steps = cfg["evaluation"]["steps"]
+    use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    primary_axis = "mask" if use_effective_ratio else "nominal"
     morph_cfg = cfg.get("morph_lama", {})
     steps_grid = np.linspace(0.0, 1.0, n_steps)
     seed = cfg["experiment"]["seed"]
@@ -110,7 +112,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             return lama.perturb(img, mask, lama_model)
         elif strategy == "morph_lama":
             return morph_lama.perturb(img, mask, lama_model,
-                context_kernel=morph_cfg.get("closing_kernel", 9),
+                context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
                 pre_blur=morph_cfg.get("pre_blur", True))
 
     def mask_dispatch(strategy, sal, ratio):
@@ -168,7 +170,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                         perturb_fn=lambda im, m, s=strat: perturb_dispatch(s, im, m),
                         mask_fn=make_mask_fn(strat, morph_cfg, area_matched=True),
                         get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-                        class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, axis="mask")
+                        class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, axis=primary_axis)
                     image_results.append({
                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,

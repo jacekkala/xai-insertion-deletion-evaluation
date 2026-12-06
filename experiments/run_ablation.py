@@ -72,6 +72,8 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     variants = cfg["ablation"]["variants"]
     n_steps = cfg["evaluation"]["steps"]
+    use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    primary_axis = "mask" if use_effective_ratio else "nominal"
     morph_cfg = cfg.get("morph_lama", {})
     closing_kernel = morph_cfg.get("closing_kernel", 9)
     dilation_kernel = morph_cfg.get("dilation_kernel", 11)
@@ -138,7 +140,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
-                    axis="mask"
+                    axis=primary_axis,
                 )
                 image_results.append({
                     "img_idx": img_idx, "img_path": img_basename,

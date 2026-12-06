@@ -51,10 +51,22 @@ def save_saliency_map(saliency: np.ndarray, path: str) -> None:
 def append_results_csv(rows: list[dict], path: str) -> None:
     if not rows:
         return
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = list(rows[0].keys())
-    file_exists = Path(path).exists()
-    with open(path, "a", newline="") as f:
+    if any(set(row) != set(fieldnames) for row in rows):
+        raise ValueError("Inconsistent columns in input rows")
+
+    file_exists = target.exists()
+    if file_exists:
+        with open(target, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            existing_fields = reader.fieldnames or []
+            if set(existing_fields) != set(fieldnames):
+                raise ValueError(f"CSV schema mismatch in {path}")
+            fieldnames = existing_fields
+
+    with open(target, "a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         if not file_exists:
             writer.writeheader()
