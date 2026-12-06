@@ -72,7 +72,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     variants = cfg["ablation"]["variants"]
     n_steps = cfg["evaluation"]["steps"]
-    lam = cfg["spfs"]["lambda"]
     morph_cfg = cfg.get("morph_lama", {})
     closing_kernel = morph_cfg.get("closing_kernel", 9)
     dilation_kernel = morph_cfg.get("dilation_kernel", 11)
@@ -139,8 +138,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
-                    lam=lam,
-                    axis="mask",
+                    axis="mask"
                 )
                 image_results.append({
                     "img_idx": img_idx, "img_path": img_basename,

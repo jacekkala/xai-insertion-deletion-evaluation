@@ -522,10 +522,6 @@ def run(
         .get("baseline", "blur")
     )
 
-    lambda_value = float(
-        cfg.get("spfs", {}).get("lambda", 1.0)
-    )
-
     metrics_cfg = cfg.get("metrics", {})
     morph_cfg = cfg.get("morph_lama", {})
     
@@ -776,7 +772,6 @@ def run(
                         class_idx=imagenet_cls,
                         n_steps=n_steps,
                         insertion_background=insertion_background,
-                        lam=lambda_value,
                         axis=primary_axis,
                         max_area_error=max_area_error,
                         ood_fn=ood_scorer,
@@ -831,8 +826,7 @@ def run(
                         nominal_ratios=nominal_ratios,
                         mask_ratios=deletion_mask_ratios,
                         changed_ratios=deletion_changed_ratios,
-                        ins_ratios=insertion_ratios,
-                        lam=lambda_value,
+                        ins_ratios=insertion_ratios
                     )
                     metrics.update(multi_metrics)
 
@@ -840,7 +834,6 @@ def run(
                         deletion_x = deletion_changed_ratios
                         metrics["auc_del"] = multi_metrics["auc_del_changed"]
                         metrics["auc_gap"] = multi_metrics["auc_gap_changed"]
-                        metrics["spfs"] = multi_metrics["spfs_changed"]
                         metrics["deletion_axis"] = "changed"
                     elif use_effective_ratio:
                         deletion_x = deletion_mask_ratios

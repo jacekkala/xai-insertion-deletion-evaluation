@@ -27,5 +27,4 @@ evaluation:
 sensitivity:
   dilation_kernels: [3, 7, 11, 15]
   evaluation_steps: [11, 21, 51, 101]
-  lambda_values: [0.1, 0.5, 1.0, 2.0]
   seeds: [42, 123, 2026, 7]

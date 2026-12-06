@@ -29,7 +29,7 @@ def make_mask_fn(strategy: str, morph_cfg: dict, area_matched: bool = True) -> C
  
  
 def evaluate_image(*, image, saliency, perturb_fn, mask_fn, get_confidence_fn, class_idx,
-                   n_steps, insertion_background, lam=1.0, axis: str = "mask",
+                   n_steps, insertion_background, axis: str = "mask",
                    max_area_error: float = 0.02, ood_fn: Callable | None = None) -> tuple[dict, dict]:
     """Return (metrics, curves). `axis` selects the x-axis of the primary Deletion AUC.
  
@@ -56,7 +56,7 @@ def evaluate_image(*, image, saliency, perturb_fn, mask_fn, get_confidence_fn, c
             f"(> {max_area_error}); strategies are not area-matched.")
     x = mask_r if axis == "mask" else nominal
     metrics = compute_all_metrics(curves["deletion_scores"], curves["insertion_scores"],
-                                  x, curves["insertion_ratios"], lam=lam)
+                                  x, curves["insertion_ratios"])
     metrics["deletion_axis"] = axis
     metrics["max_area_error"] = err
     return metrics, curves

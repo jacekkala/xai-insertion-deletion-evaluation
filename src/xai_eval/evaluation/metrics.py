@@ -35,14 +35,7 @@ def delta_tv(curve) -> float:
     tv = float(np.sum(np.abs(np.diff(curve))))
     return max(0.0, tv - abs(float(curve[-1] - curve[0])))
 
-def stability_penalized_faithfulness(auc_gap, dtv_total, lambda_: float = 1.0) -> float:
-    if not np.isfinite(lambda_) or lambda_ < 0:
-        raise ValueError("lambda_ must be finite and non-negative")
-    if not np.isfinite(auc_gap) or not np.isfinite(dtv_total) or dtv_total < 0:
-        raise ValueError("SPFS inputs must be finite and dtv_total non-negative")
-    return float(auc_gap * np.exp(-lambda_ * dtv_total))
-
-def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None, lam: float = 1.0) -> dict:
+def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None) -> dict:
     del_curve = np.asarray(del_curve, dtype=float)
     ins_curve = np.asarray(ins_curve, dtype=float)
     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
@@ -54,7 +47,6 @@ def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None, lam: 
     return {
         "auc_del": auc_del, "auc_ins": auc_ins, "auc_gap": auc_gap,
         "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total,
-        "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam),
     }
 
 def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tolerance: float = 1e-6) -> int:
@@ -70,8 +62,7 @@ def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tole
 
 
 def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray,
-                               mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray,
-                               lam: float = 1.0) -> dict:
+                               mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray) -> dict:
     """Calculate Deletion AUC variants without invalidating primary metrics when the changed axis is non-monotonic."""
     del_curve = np.asarray(del_curve, dtype=float)
     ins_curve = np.asarray(ins_curve, dtype=float)
@@ -110,14 +101,12 @@ def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nom
         if nonmonotonic:
             result[f"auc_del_{name}"] = float("nan")
             result[f"auc_gap_{name}"] = float("nan")
-            result[f"spfs_{name}"] = float("nan")
             continue
 
         auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
         auc_gap = auc_ins - auc_del
         result[f"auc_del_{name}"] = auc_del
         result[f"auc_gap_{name}"] = auc_gap
-        result[f"spfs_{name}"] = stability_penalized_faithfulness(auc_gap, dtv_total, lam)
 
     return result
 

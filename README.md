@@ -37,7 +37,6 @@ Image → CNN → XAI → saliency map → mask → perturbation → CNN confide
 | Deletion AUC | Area under deletion curve (lower = better) |
 | OA | Overall score = Insertion AUC − Deletion AUC |
 | ΔTV | Excess curve oscillation beyond monotone change |
-| SPFS | OA × exp(−λ · ΔTV) — OA penalized for instability |
 | OOD distance | Feature-space distance of perturbed images from clean reference |
 | Residual confidence | Fraction of original confidence retained after perturbation |
 
@@ -49,7 +48,7 @@ Image → CNN → XAI → saliency map → mask → perturbation → CNN confide
 | `run_main.py` | 500 images × 3 XAI × 4 strategies — main results |
 | `run_sanity.py` | GradCAM vs Random-CAM — can metrics detect bad explanations? |
 | `run_ablation.py` | Morph+LaMa component ablation — what actually helps? |
-| `run_sensitivity.py` | Kernel size, n_steps, λ, seed sensitivity |
+| `run_sensitivity.py` | Kernel size, n_steps, seed sensitivity |
 
 ## Reproduction
 

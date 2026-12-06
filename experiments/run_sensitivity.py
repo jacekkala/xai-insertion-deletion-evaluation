@@ -1,5 +1,5 @@
 """
-Sensitivity analysis: effect of kernel sizes, n_steps, lambda, and seed.
+Sensitivity analysis: effect of kernel sizes, n_steps, and seed.
 
 Usage:
     python experiments/run_sensitivity.py --config configs/sensitivity.yaml
@@ -102,19 +102,18 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     combos = list(product(
         sens["dilation_kernels"],
         sens["evaluation_steps"],
-        sens["lambda_values"],
         sens["seeds"],
     ))
     logger.info(f"Sensitivity grid: {len(combos)} combinations × {len(dataset)} images")
 
-    for dil_k, n_steps, lam, seed in combos:
+    for dil_k, n_steps, seed in combos:
         set_all_seeds(seed)
 
         for img_idx, (img_path, imagenet_cls, class_name) in enumerate(
-            tqdm(dataset, desc=f"k={dil_k} steps={n_steps} lam={lam} seed={seed}", leave=False)
+            tqdm(dataset, desc=f"k={dil_k} steps={n_steps} seed={seed}", leave=False)
         ):
             img_basename = os.path.basename(img_path)
-            combo_key = f"{dil_k}_{n_steps}_{lam}_{seed}_{img_basename}"
+            combo_key = f"{dil_k}_{n_steps}_{seed}_{img_basename}"
             if combo_key in completed:
                 continue
             if img_basename in skipped_basenames:
@@ -167,13 +166,12 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
-                    lam=lam,
                     axis="mask",
                 )
                 row = {
                     "img_idx": img_idx, "img_path": os.path.basename(img_path),
                     "class_name": class_name, "orig_conf": orig_conf,
-                    "dilation_kernel": dil_k, "n_steps": n_steps, "lambda": lam, "seed": seed,
+                    "dilation_kernel": dil_k, "n_steps": n_steps, "seed": seed,
                     **metrics,
                 }
                 append_results_csv([row], results_path)

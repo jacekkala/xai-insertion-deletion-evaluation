@@ -96,7 +96,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     strategies = cfg["perturbation"]["strategies"]
     xai_methods = cfg["xai"]["methods"]
     n_steps = cfg["evaluation"]["steps"]
-    lam = cfg["spfs"]["lambda"]
     morph_cfg = cfg.get("morph_lama", {})
     steps_grid = np.linspace(0.0, 1.0, n_steps)
     seed = cfg["experiment"]["seed"]
@@ -169,7 +168,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                         perturb_fn=lambda im, m, s=strat: perturb_dispatch(s, im, m),
                         mask_fn=make_mask_fn(strat, morph_cfg, area_matched=True),
                         get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-                        class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, lam=lam, axis="mask")
+                        class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, axis="mask")
                     image_results.append({
                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,

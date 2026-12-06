@@ -99,7 +99,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     strategies = cfg["perturbation"]["strategies"]
     n_steps = cfg["evaluation"]["steps"]
-    lam = cfg["spfs"]["lambda"]
     results_path = os.path.join(run_dir, "results.csv")
     completed = load_completed_from_results(results_path, strategies) | load_completed_paths(run_dir)
     remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
@@ -112,6 +111,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             continue
 
         try:
+            image_results = []
             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
             with torch.no_grad():
                 logits = model(tensor_i)
@@ -155,7 +155,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
-                    lam=lam,
                     axis="mask",
                 )
                 image_results.append({

@@ -33,12 +33,8 @@ metrics:
   deletion_auc: true
   oa: true
   delta_tv: true
-  spfs: true
   ood: false
   residual_confidence: false
-
-spfs:
-  lambda: 1.0
 
 morph_lama:
   closing_kernel: 9
