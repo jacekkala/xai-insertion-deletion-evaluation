@@ -6,7 +6,8 @@ from ..perturbation import masks as mask_utils
  
 def compute_curves(image: np.ndarray, saliency: np.ndarray, perturb_fn: Callable, mask_fn: Callable,
                    get_confidence_fn: Callable, class_idx: int, n_steps: int = 21,
-                   insertion_background: np.ndarray | None = None) -> dict:
+                   insertion_background: np.ndarray | None = None,
+                   ood_fn: Callable | None = None) -> dict:
     if n_steps < 2:
         raise ValueError("n_steps must be at least 2")
     if image.ndim != 3 or image.shape[:2] != saliency.shape:
@@ -29,7 +30,8 @@ def compute_curves(image: np.ndarray, saliency: np.ndarray, perturb_fn: Callable
         del_mask_r.append(mask_utils.effective_mask_ratio(deletion_mask))
         del_changed_r.append(mask_utils.changed_pixel_ratio(image, deletion_image, tolerance=1))
         ins_r.append(float(insertion_mask.mean()))
-    return {
+
+    result = {
         "nominal_ratios": nominal_ratios,
         "deletion_mask_ratios": np.asarray(del_mask_r, dtype=float),
         "deletion_changed_ratios": np.asarray(del_changed_r, dtype=float),
@@ -37,4 +39,13 @@ def compute_curves(image: np.ndarray, saliency: np.ndarray, perturb_fn: Callable
         "deletion_scores": np.asarray(get_confidence_fn(deletion_images, class_idx), dtype=float),
         "insertion_scores": np.asarray(get_confidence_fn(insertion_images, class_idx), dtype=float),
     }
- 
+
+    if ood_fn is not None:
+        raw_ood = ood_fn(deletion_images, class_idx)
+        if not isinstance(raw_ood, dict) or not raw_ood:
+            raise ValueError("ood_fn must return a non-empty dict of score arrays")
+        result["deletion_ood"] = {
+            key: np.asarray(scores, dtype=float) for key, scores in raw_ood.items()
+        }
+
+    return result

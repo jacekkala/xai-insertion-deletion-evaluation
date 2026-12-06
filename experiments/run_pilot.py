@@ -21,7 +21,7 @@ from src.xai_eval.utils.config import load_config, save_config
 from src.xai_eval.utils.seeds import set_all_seeds
 from src.xai_eval.utils.io import (
     make_run_dir, save_environment, upsert_results_csv,
-    load_completed_from_results, update_checkpoint,
+    load_completed_from_results, load_completed_paths, update_checkpoint,
 )
 from src.xai_eval.utils.logging import setup_logger
 from src.xai_eval.models import load_model, get_preprocess, get_confidence, get_confidence_batch
@@ -101,7 +101,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     n_steps = cfg["evaluation"]["steps"]
     lam = cfg["spfs"]["lambda"]
     results_path = os.path.join(run_dir, "results.csv")
-    completed = load_completed_from_results(results_path, strategies)
+    completed = load_completed_from_results(results_path, strategies) | load_completed_paths(run_dir)
     remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
     logger.info(f"Images remaining: {remaining}")
     logger.info(f"Completed images found in results.csv: {len(completed)}")
@@ -112,11 +112,33 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             continue
 
         try:
-            image_results = []
             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-            orig_conf = get_confidence(tensor_i, imagenet_cls, model)
             with torch.no_grad():
-                pred_cls = int(model(tensor_i).argmax(dim=1))
+                logits = model(tensor_i)
+                probs = torch.softmax(logits, dim=1)
+                pred_cls = int(logits.argmax(dim=1).item())
+                orig_conf = float(probs[0, imagenet_cls].item())
+
+            is_correct = pred_cls == imagenet_cls
+            correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+            min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+
+            if correct_only and not is_correct:
+                logger.warning(
+                    f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+                )
+                update_checkpoint(run_dir, [img_basename])
+                completed.add(img_basename)
+                continue
+
+            if orig_conf < min_confidence:
+                logger.warning(
+                    f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+                )
+                update_checkpoint(run_dir, [img_basename])
+                completed.add(img_basename)
+                continue
+
             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
 
             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))

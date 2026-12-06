@@ -30,6 +30,7 @@ from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import blur, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
 from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+from src.xai_eval.utils.lama import load_lama
 
 
 def load_completed_combos(run_dir: str) -> set:
@@ -82,8 +83,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     preprocess = get_preprocess()
 
     try:
-        from simple_lama_inpainting import SimpleLama
-        lama_model = SimpleLama(device=device)
+        lama_model = load_lama(device=device)
         logger.info("LaMa loaded successfully")
     except Exception as e:
         raise RuntimeError("LaMa initialization failed. Sensitivity experiment aborted.") from e
@@ -95,6 +95,9 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     use_pre_blur = morph_cfg.get("pre_blur", True)
     results_path = os.path.join(run_dir, "results.csv")
     total_rows = 0
+    skipped_basenames: set[str] = set()
+    correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+    min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
 
     combos = list(product(
         sens["dilation_kernels"],
@@ -110,14 +113,45 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         for img_idx, (img_path, imagenet_cls, class_name) in enumerate(
             tqdm(dataset, desc=f"k={dil_k} steps={n_steps} lam={lam} seed={seed}", leave=False)
         ):
-            combo_key = f"{dil_k}_{n_steps}_{lam}_{seed}_{os.path.basename(img_path)}"
+            img_basename = os.path.basename(img_path)
+            combo_key = f"{dil_k}_{n_steps}_{lam}_{seed}_{img_basename}"
             if combo_key in completed:
+                continue
+            if img_basename in skipped_basenames:
+                update_combo_checkpoint(run_dir, [combo_key])
+                completed.add(combo_key)
                 continue
 
             try:
                 _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-                orig_conf = get_confidence(tensor_i, imagenet_cls, model)
+                with torch.no_grad():
+                    logits = model(tensor_i)
+                    probs = torch.softmax(logits, dim=1)
+                    pred_cls = int(logits.argmax(dim=1).item())
+                    orig_conf = float(probs[0, imagenet_cls].item())
+
+                is_correct = pred_cls == imagenet_cls
+
+                if correct_only and not is_correct:
+                    logger.warning(
+                        f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+                    )
+                    skipped_basenames.add(img_basename)
+                    update_combo_checkpoint(run_dir, [combo_key])
+                    completed.add(combo_key)
+                    continue
+
+                if orig_conf < min_confidence:
+                    logger.warning(
+                        f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+                    )
+                    skipped_basenames.add(img_basename)
+                    update_combo_checkpoint(run_dir, [combo_key])
+                    completed.add(combo_key)
+                    continue
+
                 sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
+                
                 bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
                 metrics, _ = evaluate_image(

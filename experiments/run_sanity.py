@@ -33,6 +33,7 @@ from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
 from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
 from src.xai_eval.utils.failures import FailureTracker
+from src.xai_eval.utils.lama import load_lama
 
 
 XAI_REGISTRY = {
@@ -81,8 +82,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     if lama_required:
         try:
-            from simple_lama_inpainting import SimpleLama
-            lama_model = SimpleLama(device=device)
+            lama_model = load_lama(device=device)
             logger.info("LaMa loaded successfully")
         except Exception as e:
             raise RuntimeError(
@@ -128,12 +128,28 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         try:
             image_results = []
             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-            orig_conf = get_confidence(tensor_i, imagenet_cls, model)
             with torch.no_grad():
-                pred_cls = int(model(tensor_i).argmax(dim=1))
+                logits = model(tensor_i)
+                probs = torch.softmax(logits, dim=1)
+                pred_cls = int(logits.argmax(dim=1).item())
+                orig_conf = float(probs[0, imagenet_cls].item())
 
-            if cfg["dataset"].get("correct_predictions_only") and pred_cls != imagenet_cls:
-                logger.info(f"Skipping incorrect prediction: {img_basename}")
+            is_correct = pred_cls == imagenet_cls
+            correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+            min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+
+            if correct_only and not is_correct:
+                logger.warning(
+                    f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+                )
+                update_checkpoint(run_dir, [img_basename])
+                completed.add(img_basename)
+                continue
+
+            if orig_conf < min_confidence:
+                logger.warning(
+                    f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+                )
                 update_checkpoint(run_dir, [img_basename])
                 completed.add(img_basename)
                 continue

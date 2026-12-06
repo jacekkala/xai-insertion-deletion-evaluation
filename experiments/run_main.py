@@ -83,8 +83,8 @@ from src.xai_eval.perturbation import (
     morph_lama,
 )
 
-from src.xai_eval.evaluation.metrics import compute_all_metrics, compute_multi_axis_metrics
-from src.xai_eval.evaluation.insertion_deletion import compute_curves
+from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+from src.xai_eval.evaluation.metrics import compute_multi_axis_metrics
 from src.xai_eval.evaluation.residual_information import (
     residual_confidence,
 )
@@ -499,17 +499,23 @@ def run(
         )
     )
 
-    # "changed" measures pixels actually modified in the final output.
-    # Morph+LaMa context pre-blur affects LaMa input only, not the final
-    # image outside the inpainting mask.
-    effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "changed")
-
+    effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "mask")
 
     if effective_ratio_type not in {"mask", "changed"}:
         raise ValueError(
             "evaluation.effective_ratio_type must be "
             "'mask' or 'changed'."
         )
+
+    area_matched = bool(
+        cfg["evaluation"].get("area_matched", True)
+    )
+
+    max_area_error = float(
+        cfg["evaluation"].get("max_area_error", 0.02)
+    )
+
+    primary_axis = "mask" if use_effective_ratio else "nominal"
 
     insertion_baseline = (
         cfg.get("insertion", {})
@@ -610,41 +616,6 @@ def run(
 
         raise ValueError(
             f"Unknown perturbation strategy: {strategy}"
-        )
-
-    def mask_dispatch(
-        strategy: str,
-        saliency: np.ndarray,
-        ratio: float,
-    ) -> np.ndarray:
-        """
-        Create the deletion mask for the selected strategy.
-        """
-        if strategy == "morph_lama":
-            return mask_utils.prepare_morph_mask(
-                saliency,
-                ratio,
-                closing_kernel=morph_cfg.get(
-                    "closing_kernel",
-                    9,
-                ),
-                dilation_kernel=morph_cfg.get(
-                    "dilation_kernel",
-                    11,
-                ),
-                use_closing=morph_cfg.get(
-                    "use_closing",
-                    True,
-                ),
-                use_dilation=morph_cfg.get(
-                    "use_dilation",
-                    True,
-                ),
-            )
-
-        return mask_utils.create_top_ratio_mask(
-            saliency,
-            ratio,
         )
 
     progress = tqdm(
@@ -790,16 +761,13 @@ def run(
                         )
                     )
 
-                    mask_fn = (
-                        lambda saliency, ratio, selected_strategy=strategy:
-                        mask_dispatch(
-                            selected_strategy,
-                            saliency,
-                            ratio,
-                        )
+                    mask_fn = make_mask_fn(
+                        strategy,
+                        morph_cfg,
+                        area_matched=area_matched,
                     )
 
-                    curves = compute_curves(
+                    metrics, curves = evaluate_image(
                         image=rgb_i,
                         saliency=sal_i,
                         perturb_fn=perturb_fn,
@@ -808,6 +776,9 @@ def run(
                         class_idx=imagenet_cls,
                         n_steps=n_steps,
                         insertion_background=insertion_background,
+                        lam=lambda_value,
+                        axis=primary_axis,
+                        max_area_error=max_area_error,
                         ood_fn=ood_scorer,
                     )
 
@@ -826,9 +797,9 @@ def run(
                         context_kernel = morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9))
                         context_ratios = [
                             mask_utils.context_modified_ratio(
-                                mask_dispatch(strategy, sal_i, float(ratio)),
+                                mask_fn(sal_i, float(ratio)),
                                 context_kernel=context_kernel,
-                                pre_blur=morph_cfg.get("pre_blur", True)
+                                pre_blur=morph_cfg.get("pre_blur", True),
                             )
                             for ratio in curves["nominal_ratios"]
                         ]
@@ -854,33 +825,27 @@ def run(
                         dtype=float,
                     )
 
-                    if use_effective_ratio:
-                        if effective_ratio_type == "changed":
-                            deletion_x = (
-                                deletion_changed_ratios
-                            )
-                        else:
-                            deletion_x = (
-                                deletion_mask_ratios
-                            )
-                    else:
-                        deletion_x = nominal_ratios
-
-                    metrics = compute_all_metrics(
+                    multi_metrics = compute_multi_axis_metrics(
                         del_curve=deletion_scores,
                         ins_curve=insertion_scores,
-                        del_ratios=deletion_x,
+                        nominal_ratios=nominal_ratios,
+                        mask_ratios=deletion_mask_ratios,
+                        changed_ratios=deletion_changed_ratios,
                         ins_ratios=insertion_ratios,
                         lam=lambda_value,
                     )
-
-                    multi_metrics = compute_multi_axis_metrics(
-                        del_curve=deletion_scores, ins_curve=insertion_scores,
-                        nominal_ratios=nominal_ratios, mask_ratios=deletion_mask_ratios,
-                        changed_ratios=deletion_changed_ratios, ins_ratios=insertion_ratios,
-                        lam=lambda_value
-                    )
                     metrics.update(multi_metrics)
+
+                    if use_effective_ratio and effective_ratio_type == "changed":
+                        deletion_x = deletion_changed_ratios
+                        metrics["auc_del"] = multi_metrics["auc_del_changed"]
+                        metrics["auc_gap"] = multi_metrics["auc_gap_changed"]
+                        metrics["spfs"] = multi_metrics["spfs_changed"]
+                        metrics["deletion_axis"] = "changed"
+                    elif use_effective_ratio:
+                        deletion_x = deletion_mask_ratios
+                    else:
+                        deletion_x = nominal_ratios
                     
                     if ood_scorer is not None:
                         metrics.update(ood_curve_metrics(
@@ -932,6 +897,7 @@ def run(
                         "fill_strategy": strategy,
                         "insertion_baseline": insertion_baseline,
                         "n_steps": n_steps,
+                        "area_matched": area_matched,
                         "use_effective_mask_ratio": (
                             use_effective_ratio
                         ),
@@ -970,6 +936,11 @@ def run(
                         ),
                         "insertion_scores": json.dumps(
                             insertion_scores.tolist()
+                        ),
+                        "deletion_ood": json.dumps(
+                            {k: v.tolist() for k, v in curves["deletion_ood"].items()}
+                            if "deletion_ood" in curves
+                            else {}
                         ),
                         **metrics,
                     }

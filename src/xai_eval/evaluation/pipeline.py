@@ -30,7 +30,7 @@ def make_mask_fn(strategy: str, morph_cfg: dict, area_matched: bool = True) -> C
  
 def evaluate_image(*, image, saliency, perturb_fn, mask_fn, get_confidence_fn, class_idx,
                    n_steps, insertion_background, lam=1.0, axis: str = "mask",
-                   max_area_error: float = 0.02) -> tuple[dict, dict]:
+                   max_area_error: float = 0.02, ood_fn: Callable | None = None) -> tuple[dict, dict]:
     """Return (metrics, curves). `axis` selects the x-axis of the primary Deletion AUC.
  
     'mask'    : actual masked-pixel fraction (recommended; ~= nominal when area-matched)
@@ -44,7 +44,8 @@ def evaluate_image(*, image, saliency, perturb_fn, mask_fn, get_confidence_fn, c
     curves = compute_curves(image=image, saliency=saliency, perturb_fn=perturb_fn,
                             mask_fn=mask_fn, get_confidence_fn=get_confidence_fn,
                             class_idx=class_idx, n_steps=n_steps,
-                            insertion_background=insertion_background)
+                            insertion_background=insertion_background,
+                            ood_fn=ood_fn)
     nominal = np.asarray(curves["nominal_ratios"], dtype=float)
     mask_r = np.asarray(curves["deletion_mask_ratios"], dtype=float)
     err = float(np.max(np.abs(mask_r - nominal)))
