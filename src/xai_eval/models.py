@@ -25,11 +25,58 @@ IMAGENET_NORMALIZE = transforms.Normalize(
 )
 
 
-def get_preprocess(image_size: int = 224) -> transforms.Compose:
+def default_resize_size(image_size: int) -> int:
+    """Standard ImageNet resize ratio (256 for 224x224 crops)."""
+    if image_size < 1:
+        raise ValueError(f"image_size must be positive, got {image_size}")
+    return int(round(image_size * 256 / 224))
+
+
+def get_spatial_preprocess(
+    image_size: int = 224,
+    resize_size: int | None = None,
+) -> transforms.Compose:
+    """Aspect-ratio-preserving Resize followed by CenterCrop."""
+    target_resize = default_resize_size(image_size) if resize_size is None else int(resize_size)
+    if target_resize < image_size:
+        raise ValueError(
+            f"resize_size ({target_resize}) cannot be smaller than image_size ({image_size})."
+        )
+    return transforms.Compose([
+        transforms.Resize(target_resize, interpolation=transforms.InterpolationMode.BILINEAR),
+        transforms.CenterCrop(int(image_size)),
+    ])
+
+
+def get_tensor_preprocess() -> transforms.Compose:
+    """Convert an already-cropped RGB PIL image into a normalized ImageNet tensor."""
     return transforms.Compose([
         transforms.ToTensor(),
         IMAGENET_NORMALIZE,
     ])
+
+
+def get_preprocess(
+    image_size: int = 224,
+    resize_size: int | None = None,
+) -> transforms.Compose:
+    """Full ImageNet inference transform: Resize -> CenterCrop -> ToTensor -> Normalize."""
+    spatial = get_spatial_preprocess(image_size=image_size, resize_size=resize_size)
+    tensor_tf = get_tensor_preprocess()
+    return transforms.Compose([*spatial.transforms, *tensor_tf.transforms])
+
+
+def strip_spatial_transforms(preprocess: transforms.Compose | None) -> transforms.Compose:
+    """Return tensor-only transforms for images already cropped to (image_size, image_size)."""
+    if preprocess is None:
+        return get_tensor_preprocess()
+    if isinstance(preprocess, transforms.Compose):
+        kept = [
+            t for t in preprocess.transforms
+            if not isinstance(t, (transforms.Resize, transforms.CenterCrop))
+        ]
+        return transforms.Compose(kept) if kept else get_tensor_preprocess()
+    return preprocess
 
 
 def load_model(architecture: str, device: str | torch.device) -> tuple[torch.nn.Module, list]:
@@ -65,8 +112,9 @@ def get_confidence_batch(
 ) -> np.ndarray:
     if not imgs_uint8:
         return np.array([])
+    tensor_tf = strip_spatial_transforms(preprocess)
     tensors = torch.stack([
-        preprocess(Image.fromarray(im.astype(np.uint8))) for im in imgs_uint8
+        tensor_tf(Image.fromarray(im.astype(np.uint8))) for im in imgs_uint8
     ]).to(device)
     with torch.no_grad():
         probs = F.softmax(model(tensors), dim=1)

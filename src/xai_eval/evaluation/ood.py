@@ -63,11 +63,13 @@ class FeatureExtractor:
         was_training = self.model.training
         self.model.eval()
         try:
+            from ..models import strip_spatial_transforms
+            tensor_tf = strip_spatial_transforms(self.preprocess)
             with torch.no_grad():
                 for s in range(0, len(images), self.batch_size):
                     chunk = images[s:s + self.batch_size]
                     batch = torch.stack([
-                        self.preprocess(Image.fromarray(np.asarray(im, dtype=np.uint8)))
+                        tensor_tf(Image.fromarray(np.asarray(im, dtype=np.uint8)))
                         for im in chunk
                     ]).to(self.device)
                     self.model(batch)
@@ -276,27 +278,43 @@ def build_ood_scorer(cfg: dict, model, preprocess, device, data_root: str,
     import torch
     from ..datasets import build_imagenette_dataset
     from ..preprocessing import load_image
- 
+    from ..models import default_resize_size
+
     n_ref = int(oc.get("n_reference_images", 2000))
     cal_fraction = float(oc.get("cal_fraction", 0.2))
     seed = int(oc.get("seed", cfg["experiment"]["seed"]))
- 
+    image_size = int(cfg.get("dataset", {}).get("image_size", 224))
+    resize_size = int(cfg.get("dataset", {}).get("resize_size", default_resize_size(image_size)))
+
     entries = build_imagenette_dataset(data_root, ref_split, n_ref, seed=seed)
     sha = hashlib.sha256("\n".join(sorted(Path(p).name for p, _, _ in entries)).encode()).hexdigest()
     extractor = FeatureExtractor(model, preprocess, device, batch_size=int(oc.get("batch_size", 64)))
-    expected = {"architecture": cfg["model"]["architecture"], "layer": "avgpool",
-                "reference_split": ref_split, "n_reference_images": n_ref,
-                "cal_fraction": cal_fraction, "seed": seed, "entries_sha256": sha,
-                "image_size": 224}
+    expected = {
+        "architecture": cfg["model"]["architecture"],
+        "layer": "avgpool",
+        "reference_split": ref_split,
+        "n_reference_images": n_ref,
+        "cal_fraction": cal_fraction,
+        "seed": seed,
+        "entries_sha256": sha,
+        "image_size": image_size,
+        "resize_size": resize_size,
+    }
     cache = Path(oc.get("cache_dir", Path(output_root) / "cache")) / (
-        f"ood_ref_{expected['architecture']}_{sha[:12]}.npz")
- 
+        f"ood_ref_{expected['architecture']}_{image_size}px_{sha[:12]}.npz")
+
     cpu = torch.device("cpu")
     ref = get_or_build_reference(
         cache, expected,
-        lambda: build_reference(extractor, entries,
-                                lambda p: load_image(p, preprocess=preprocess, device=cpu)[1],
-                                cal_fraction=cal_fraction, meta=dict(expected)))
+        lambda: build_reference(
+            extractor,
+            entries,
+            lambda p: load_image(
+                p, size=image_size, resize_size=resize_size, preprocess=preprocess, device=cpu
+            )[1],
+            cal_fraction=cal_fraction,
+            meta=dict(expected),
+        ))
     if logger:
         logger.info(f"OOD reference: n_fit={ref.meta['n_fit']} d={ref.meta['feature_dim']} "
                     f"shrinkage={ref.shrinkage:.3f} cache={cache}")

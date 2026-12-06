@@ -1,6 +1,6 @@
 """
-Ablation: which components of Morph+LaMa pipeline contribute?
-Variants: raw only, closing only, dilation only, closing+dilation, full pipeline.
+Ablation: which components and kernel sizes of Morph+LaMa pipeline contribute?
+Sweeps configured variants over closing_kernels, dilation_kernels, and pre_blur_options.
 
 Usage:
     python experiments/run_ablation.py --config configs/ablation.yaml
@@ -21,17 +21,20 @@ from tqdm import tqdm
 from src.xai_eval.utils.config import load_config, save_config
 from src.xai_eval.utils.seeds import set_all_seeds
 from src.xai_eval.utils.io import (
-    make_run_dir, append_results_csv, load_completed_paths, update_checkpoint,
+    make_run_dir, save_environment, append_results_csv, load_completed_paths, update_checkpoint,
 )
 from src.xai_eval.utils.logging import setup_logger
-from src.xai_eval.models import load_model, get_preprocess, get_confidence, get_confidence_batch
+from src.xai_eval.models import load_model, get_preprocess, get_confidence_batch
 from src.xai_eval.preprocessing import load_image
 from src.xai_eval.datasets import build_imagenette_dataset
 from src.xai_eval.xai import gradcam
-from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import blur, morph_lama
-from src.xai_eval.evaluation.metrics import compute_all_metrics
-from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+from src.xai_eval.evaluation.pipeline import (
+    evaluate_image,
+    make_mask_fn,
+    compute_extended_metrics,
+    build_result_row,
+)
 from src.xai_eval.utils.lama import load_lama
 
 
@@ -85,8 +88,6 @@ def build_ablation_grid(cfg: dict) -> list[dict]:
         use_closing = bool(variant.get("closing", False))
         use_dilation = bool(variant.get("dilation", False))
 
-        # Jeśli wariant nie narzuca konkretnego pre_blur (brak klucza lub null),
-        # rozwijamy go po wszystkich opcjach z `pre_blur_options`.
         if variant.get("pre_blur") is None:
             pb_candidates = pre_blur_options
         else:
@@ -138,13 +139,17 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     logger = setup_logger("ablation", os.path.join(run_dir, "run.log"))
     if not resume_dir:
         save_config(cfg, os.path.join(run_dir, "config.yaml"))
+    save_environment(run_dir)
 
     completed = load_completed_paths(run_dir)
     if completed:
         logger.info(f"Resuming: {len(completed)} images already completed")
 
-    model, target_layers = load_model(cfg["model"]["architecture"], device)
-    preprocess = get_preprocess()
+    architecture = cfg["model"]["architecture"]
+    model, target_layers = load_model(architecture, device)
+    image_size = int(cfg["dataset"].get("image_size", 224))
+    resize_size = cfg["dataset"].get("resize_size", None)
+    preprocess = get_preprocess(image_size=image_size, resize_size=resize_size)
 
     try:
         lama_model = load_lama(device=device)
@@ -152,19 +157,30 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     except Exception as e:
         raise RuntimeError("LaMa initialization failed. Ablation experiment aborted.") from e
 
-    dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
+    dataset = build_imagenette_dataset(
+        data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"]
+    )
     logger.info(f"Dataset: {len(dataset)} images | To process: {len(dataset) - len(completed)}")
 
     ablation_grid = build_ablation_grid(cfg)
-    n_steps = cfg["evaluation"]["steps"]
+    xai_method = cfg.get("xai", {}).get("methods", ["gradcam"])[0]
+    fill_strategy = cfg.get("perturbation", {}).get("strategies", ["morph_lama"])[0]
+    n_steps = int(cfg["evaluation"]["steps"])
     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "mask")
+    area_matched = bool(cfg["evaluation"].get("area_matched", True))
+    max_area_error = float(cfg["evaluation"].get("max_area_error", 0.02))
     primary_axis = "mask" if use_effective_ratio else "nominal"
+
     morph_cfg = cfg.get("morph_lama", {})
     default_closing_kernel = int(morph_cfg.get("closing_kernel", 9))
     default_dilation_kernel = int(morph_cfg.get("dilation_kernel", 11))
     context_kernel = int(morph_cfg.get("context_kernel", default_closing_kernel))
+    pre_blur_kernel = int(morph_cfg.get("pre_blur_kernel", 21))
+    pre_blur_sigma = float(morph_cfg.get("pre_blur_sigma", 10.0))
     if context_kernel < 1 or context_kernel % 2 == 0:
         raise ValueError(f"morph_lama.context_kernel must be a positive odd integer, got {context_kernel}.")
+
     logger.info(f"Ablation grid: {len(ablation_grid)} configurations per image (context_kernel={context_kernel})")
     results_path = os.path.join(run_dir, "results.csv")
 
@@ -174,7 +190,13 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             continue
         try:
             image_results = []
-            _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+            _, rgb_i, _, tensor_i = load_image(
+                img_path,
+                size=image_size,
+                resize_size=resize_size,
+                preprocess=preprocess,
+                device=device,
+            )
             with torch.no_grad():
                 logits = model(tensor_i)
                 probs = torch.softmax(logits, dim=1)
@@ -202,8 +224,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 continue
 
             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
-            flat_idx = np.argsort(sal_i.flatten())[::-1]
-
             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
             for item in ablation_grid:
@@ -219,35 +239,71 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     "dilation_kernel": dk if dk is not None else default_dilation_kernel,
                     "use_closing": use_closing,
                     "use_dilation": use_dilation,
+                    "context_kernel": context_kernel,
+                    "pre_blur": use_pre_blur,
                 }
+                mask_fn = make_mask_fn("morph_lama", variant_mask_cfg, area_matched=area_matched)
 
-                metrics, _ = evaluate_image(
+                base_metrics, curves = evaluate_image(
                     image=rgb_i,
                     saliency=sal_i,
                     perturb_fn=lambda im, m, ctx_k=context_kernel, pb=use_pre_blur: morph_lama.perturb(
-                        im, m, lama_model, context_kernel=ctx_k, pre_blur=pb
-                    ),
-                    mask_fn=make_mask_fn("morph_lama", variant_mask_cfg, area_matched=True),
+                    im,
+                    m,
+                    lama_model,
+                    context_kernel=ctx_k,
+                    pre_blur=pb,
+                    pre_blur_kernel=pre_blur_kernel,
+                    pre_blur_sigma=pre_blur_sigma,
+                  ),
+                    mask_fn=mask_fn,
                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
                     axis=primary_axis,
+                    max_area_error=max_area_error,
                 )
-                image_results.append({
-                    "img_idx": img_idx,
-                    "img_path": img_basename,
-                    "class_name": class_name,
-                    "orig_conf": orig_conf,
-                    "variant": vname,
-                    "use_closing": use_closing,
-                    "closing_kernel": ck,
-                    "use_dilation": use_dilation,
-                    "dilation_kernel": dk,
-                    "use_pre_blur": use_pre_blur,
-                    "context_kernel": context_kernel,
-                    **metrics,
-                })
+                metrics = compute_extended_metrics(
+                    curves,
+                    base_metrics,
+                    saliency=sal_i,
+                    mask_fn=mask_fn,
+                    strategy=fill_strategy,
+                    morph_cfg=variant_mask_cfg,
+                    use_effective_ratio=use_effective_ratio,
+                    effective_ratio_type=effective_ratio_type,
+                )
+                image_results.append(
+                    build_result_row(
+                        img_idx=img_idx,
+                        img_path=img_basename,
+                        source_path=img_path,
+                        class_name=class_name,
+                        imagenet_cls=imagenet_cls,
+                        pred_cls=pred_cls,
+                        is_correct=is_correct,
+                        orig_conf=orig_conf,
+                        architecture=architecture,
+                        xai_method=xai_method,
+                        fill_strategy=fill_strategy,
+                        insertion_baseline="blur",
+                        n_steps=n_steps,
+                        area_matched=area_matched,
+                        use_effective_ratio=use_effective_ratio,
+                        effective_ratio_type=effective_ratio_type,
+                        metrics=metrics,
+                        extra_fields={
+                            "variant": vname,
+                            "use_closing": use_closing,
+                            "closing_kernel": ck,
+                            "use_dilation": use_dilation,
+                            "dilation_kernel": dk,
+                            "use_pre_blur": use_pre_blur,
+                            "context_kernel": context_kernel,
+                        },
+                    )
+                )
 
             if len(image_results) != len(ablation_grid):
                 raise RuntimeError(
@@ -269,7 +325,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/ablation.yaml")
-    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-320"))
     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
     args = parser.parse_args()

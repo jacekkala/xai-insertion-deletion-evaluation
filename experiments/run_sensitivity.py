@@ -119,7 +119,9 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         logger.info(f"Resuming: {len(completed)} images already completed")
 
     model, target_layers = load_model(cfg["model"]["architecture"], device)
-    preprocess = get_preprocess()
+    image_size = int(cfg["dataset"].get("image_size", 224))
+    resize_size = cfg["dataset"].get("resize_size", None)
+    preprocess = get_preprocess(image_size=image_size, resize_size=resize_size))
 
     try:
         lama_model = load_lama(device=device)
@@ -143,6 +145,8 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     closing_kernel = int(morph_cfg.get("closing_kernel", 9))
     context_kernel = int(morph_cfg.get("context_kernel", closing_kernel))
     use_pre_blur = bool(morph_cfg.get("pre_blur", True))
+    pre_blur_kernel = int(morph_cfg.get("pre_blur_kernel", 21))
+    pre_blur_sigma = float(morph_cfg.get("pre_blur_sigma", 10.0))
     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
     area_matched = bool(cfg["evaluation"].get("area_matched", True))
     max_area_error = float(cfg["evaluation"].get("max_area_error", 0.02))
@@ -169,7 +173,13 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
         try:
             image_results = []
-            _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+            _, rgb_i, _, tensor_i = load_image(
+                img_path,
+                size=image_size,
+                resize_size=resize_size,
+                preprocess=preprocess,
+                device=device,
+            )
             with torch.no_grad():
                 logits = model(tensor_i)
                 probs = torch.softmax(logits, dim=1)
@@ -202,8 +212,14 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     image=rgb_i,
                     saliency=sal_i,
                     perturb_fn=lambda im, m, ctx_k=context_kernel, pb=use_pre_blur: morph_lama.perturb(
-                        im, m, lama_model, context_kernel=ctx_k, pre_blur=pb
-                    ),
+                      im,
+                      m,
+                      lama_model,
+                      context_kernel=ctx_k,
+                      pre_blur=pb,
+                      pre_blur_kernel=pre_blur_kernel,
+                      pre_blur_sigma=pre_blur_sigma,
+                  ),
                     mask_fn=make_mask_fn(
                         "morph_lama",
                         {"closing_kernel": closing_kernel, "dilation_kernel": dil_k},
@@ -254,7 +270,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/sensitivity.yaml")
-    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-320"))
     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
     args = parser.parse_args()

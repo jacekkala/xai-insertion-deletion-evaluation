@@ -29,7 +29,12 @@ from src.xai_eval.preprocessing import load_image
 from src.xai_eval.datasets import build_imagenette_dataset
 from src.xai_eval.xai import gradcam, gradcam_pp, scorecam, random_cam
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
-from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+from src.xai_eval.evaluation.pipeline import (
+    evaluate_image,
+    make_mask_fn,
+    compute_extended_metrics,
+    build_result_row,
+)
 from src.xai_eval.utils.lama import load_lama
 
 
@@ -50,17 +55,15 @@ def _aggregate_draw_metrics(draw_metrics: list[dict], primary_axis: str) -> dict
 
     n_draws = len(draw_metrics)
     aggregated: dict = {
-        "n_draws": n_draws,
-        "deletion_axis": primary_axis,
+        "deletion_axis": draw_metrics[0].get("deletion_axis", primary_axis),
     }
 
-    numeric_keys = [
-        k for k, v in draw_metrics[0].items()
-        if isinstance(v, (int, float, np.number))
-    ]
-    for key in numeric_keys:
-        vals = np.asarray([float(m[key]) for m in draw_metrics], dtype=float)
-        aggregated[key] = float(np.mean(vals))
+    for key, sample_val in draw_metrics[0].items():
+        if isinstance(sample_val, (bool, np.bool_)):
+            aggregated[key] = any(bool(m[key]) for m in draw_metrics)
+        elif isinstance(sample_val, (int, float, np.number)):
+            vals = np.asarray([float(m[key]) for m in draw_metrics], dtype=float)
+            aggregated[key] = float(np.mean(vals))
 
     for key in STD_TRACKED_METRICS:
         if key in draw_metrics[0]:
@@ -97,8 +100,11 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     if completed:
         logger.info(f"Resuming: {len(completed)} images already completed")
 
-    model, target_layers = load_model(cfg["model"]["architecture"], device)
-    preprocess = get_preprocess()
+    architecture = cfg["model"]["architecture"]
+    model, target_layers = load_model(architecture, device)
+    image_size = int(cfg["dataset"].get("image_size", 224))
+    resize_size = cfg["dataset"].get("resize_size", None)
+    preprocess = get_preprocess(image_size=image_size, resize_size=resize_size)
 
     lama_required = any(
         s in {"raw_lama", "morph_lama"}
@@ -129,6 +135,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     n_steps = int(cfg["evaluation"]["steps"])
     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "mask")
     area_matched = bool(cfg["evaluation"].get("area_matched", True))
     max_area_error = float(cfg["evaluation"].get("max_area_error", 0.02))
     primary_axis = "mask" if use_effective_ratio else "nominal"
@@ -146,13 +153,15 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
         if strategy == "raw_lama":
             return lama.perturb(img, mask, lama_model)
         if strategy == "morph_lama":
-            return morph_lama.perturb(
-                img,
-                mask,
-                lama_model,
-                context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
-                pre_blur=morph_cfg.get("pre_blur", True),
-            )
+          return morph_lama.perturb(
+            img,
+            mask,
+            lama_model,
+            context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
+            pre_blur=morph_cfg.get("pre_blur", True),
+            pre_blur_kernel=morph_cfg.get("pre_blur_kernel", 21),
+            pre_blur_sigma=morph_cfg.get("pre_blur_sigma", 10.0),
+          )
         raise ValueError(f"Unknown perturbation strategy: {strategy}")
 
     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
@@ -161,7 +170,13 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             continue
         try:
             image_results = []
-            _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+            _, rgb_i, _, tensor_i = load_image(
+                img_path,
+                size=image_size,
+                resize_size=resize_size,
+                preprocess=preprocess,
+                device=device,
+            )
             with torch.no_grad():
                 logits = model(tensor_i)
                 probs = torch.softmax(logits, dim=1)
@@ -220,7 +235,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
                     draw_metrics = []
                     for sal_i in saliency_draws:
-                        metrics, _ = evaluate_image(
+                        base_metrics, curves = evaluate_image(
                             image=rgb_i,
                             saliency=sal_i,
                             perturb_fn=perturb_fn,
@@ -232,21 +247,42 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                             axis=primary_axis,
                             max_area_error=max_area_error,
                         )
-                        draw_metrics.append(metrics)
+                        draw_metrics.append(
+                            compute_extended_metrics(
+                                curves,
+                                base_metrics,
+                                saliency=sal_i,
+                                mask_fn=mask_fn,
+                                strategy=strat,
+                                morph_cfg=morph_cfg,
+                                use_effective_ratio=use_effective_ratio,
+                                effective_ratio_type=effective_ratio_type,
+                            )
+                        )
 
                     agg_metrics = _aggregate_draw_metrics(draw_metrics, primary_axis)
-                    image_results.append({
-                        "img_idx": img_idx,
-                        "img_path": img_basename,
-                        "class_name": class_name,
-                        "imagenet_cls": imagenet_cls,
-                        "pred_cls": pred_cls,
-                        "correct": int(is_correct),
-                        "orig_conf": orig_conf,
-                        "xai_method": xai_name,
-                        "fill_strategy": strat,
-                        **agg_metrics,
-                    })
+                    image_results.append(
+                        build_result_row(
+                            img_idx=img_idx,
+                            img_path=img_basename,
+                            source_path=img_path,
+                            class_name=class_name,
+                            imagenet_cls=imagenet_cls,
+                            pred_cls=pred_cls,
+                            is_correct=is_correct,
+                            orig_conf=orig_conf,
+                            architecture=architecture,
+                            xai_method=xai_name,
+                            fill_strategy=strat,
+                            insertion_baseline="blur",
+                            n_steps=n_steps,
+                            area_matched=area_matched,
+                            use_effective_ratio=use_effective_ratio,
+                            effective_ratio_type=effective_ratio_type,
+                            metrics=agg_metrics,
+                            extra_fields={"n_draws": len(draw_metrics)},
+                        )
+                    )
 
             expected_rows = len(xai_methods) * len(strategies)
             if len(image_results) != expected_rows:
@@ -267,7 +303,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/sanity.yaml")
-    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+    parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-320"))
     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
     args = parser.parse_args()

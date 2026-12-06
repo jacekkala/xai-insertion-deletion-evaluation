@@ -6,6 +6,8 @@ dataset:
   name: imagenette
   split: val
   n_images: 100
+  image_size: 224
+  resize_size: 256
   correct_predictions_only: true
   min_confidence: 0.5
 
@@ -31,6 +33,8 @@ morph_lama:
   dilation_kernel: 11
   context_kernel: 9
   pre_blur: true
+  pre_blur_kernel: 21
+  pre_blur_sigma: 10.0
 
 sensitivity:
   dilation_kernels: [3, 7, 11, 15]

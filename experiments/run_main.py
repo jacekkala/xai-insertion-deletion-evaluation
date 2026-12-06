@@ -452,7 +452,9 @@ def run(
         device,
     )
 
-    preprocess = get_preprocess()
+    image_size = int(cfg["dataset"].get("image_size", 224))
+    resize_size = cfg["dataset"].get("resize_size", None)
+    preprocess = get_preprocess(image_size=image_size, resize_size=resize_size)
 
     logger.info(
         f"Model loaded: {architecture}"
@@ -595,21 +597,26 @@ def run(
                 )
 
             return morph_lama.perturb(
-                image,
-                mask,
-                lama_model,
-                context_kernel=morph_cfg.get(
-                    "context_kernel",
-                    morph_cfg.get(
-                        "closing_kernel",
-                        9,
-                    ),
-                ),
-                pre_blur=morph_cfg.get(
-                    "pre_blur",
-                    True,
-                ),
-            )
+              image,
+              mask,
+              lama_model,
+              context_kernel=morph_cfg.get(
+                  "context_kernel",
+                  morph_cfg.get("closing_kernel", 9,),
+              ),
+              pre_blur=morph_cfg.get(
+                  "pre_blur",
+                  True,
+              ),
+              pre_blur_kernel=morph_cfg.get(
+                  "pre_blur_kernel",
+                  21,
+              ),
+              pre_blur_sigma=morph_cfg.get(
+                  "pre_blur_sigma",
+                  10.0,
+              ),
+          )
 
         raise ValueError(
             f"Unknown perturbation strategy: {strategy}"
@@ -641,6 +648,8 @@ def run(
         try:
             _, rgb_i, _, tensor_i = load_image(
                 img_path,
+                size=image_size,
+                resize_size=resize_size,
                 preprocess=preprocess,
                 device=device,
             )
@@ -1049,7 +1058,7 @@ def main() -> None:
         "--data",
         default=os.environ.get(
             "XAI_DATA_ROOT",
-            "data/external/imagenette2-160",
+            "data/external/imagenette2-320",
         ),
         help="Imagenette dataset root.",
     )

@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Callable
 import numpy as np
 from ..perturbation import masks as mask_utils
-from .metrics import compute_all_metrics
+from .metrics import compute_all_metrics, compute_multi_axis_metrics
  
 AXES = ("nominal", "mask")
  
@@ -60,4 +60,114 @@ def evaluate_image(*, image, saliency, perturb_fn, mask_fn, get_confidence_fn, c
     metrics["deletion_axis"] = axis
     metrics["max_area_error"] = err
     return metrics, curves
- 
+
+
+def compute_extended_metrics(
+    curves: dict,
+    base_metrics: dict,
+    *,
+    saliency: np.ndarray,
+    mask_fn: Callable,
+    strategy: str,
+    morph_cfg: dict | None = None,
+    use_effective_ratio: bool = True,
+    effective_ratio_type: str = "mask",
+) -> dict:
+    """
+    Compute multi-axis AUC/stability metrics (nominal, mask, changed) and
+    perturbation ratio summaries so every experiment produces a consistent schema.
+    """
+    if effective_ratio_type not in {"nominal", "mask", "changed"}:
+        raise ValueError("effective_ratio_type must be 'nominal', 'mask', or 'changed'.")
+
+    morph_cfg = morph_cfg or {}
+    nominal_ratios = np.asarray(curves["nominal_ratios"], dtype=float)
+    deletion_mask_ratios = np.asarray(curves["deletion_mask_ratios"], dtype=float)
+    deletion_changed_ratios = np.asarray(curves["deletion_changed_ratios"], dtype=float)
+    insertion_ratios = np.asarray(curves["insertion_ratios"], dtype=float)
+    deletion_scores = np.asarray(curves["deletion_scores"], dtype=float)
+    insertion_scores = np.asarray(curves["insertion_scores"], dtype=float)
+
+    context_ratio = 0.0
+    if strategy == "morph_lama":
+        context_kernel = int(morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)))
+        pre_blur = bool(morph_cfg.get("pre_blur", True))
+        context_ratios = [
+            mask_utils.context_modified_ratio(
+                mask_fn(saliency, float(ratio)),
+                context_kernel=context_kernel,
+                pre_blur=pre_blur,
+            )
+            for ratio in nominal_ratios
+        ]
+        context_ratio = float(np.mean(context_ratios))
+
+    multi_metrics = compute_multi_axis_metrics(
+        del_curve=deletion_scores,
+        ins_curve=insertion_scores,
+        nominal_ratios=nominal_ratios,
+        mask_ratios=deletion_mask_ratios,
+        changed_ratios=deletion_changed_ratios,
+        ins_ratios=insertion_ratios,
+    )
+
+    out = dict(base_metrics)
+    out.update(multi_metrics)
+
+    if use_effective_ratio and effective_ratio_type == "changed":
+        out["auc_del"] = multi_metrics["auc_del_changed"]
+        out["auc_gap"] = multi_metrics["auc_gap_changed"]
+        out["deletion_axis"] = "changed"
+
+    out["mean_effective_mask_ratio"] = float(deletion_mask_ratios.mean())
+    out["mean_changed_ratio"] = float(deletion_changed_ratios.mean())
+    out["mean_context_modified_ratio"] = context_ratio
+    out["max_effective_mask_ratio"] = float(deletion_mask_ratios.max())
+    out["max_changed_ratio"] = float(deletion_changed_ratios.max())
+    return out
+
+
+def build_result_row(
+    *,
+    img_idx: int,
+    img_path: str,
+    source_path: str,
+    class_name: str,
+    imagenet_cls: int,
+    pred_cls: int,
+    is_correct: bool,
+    orig_conf: float,
+    architecture: str,
+    xai_method: str,
+    fill_strategy: str,
+    insertion_baseline: str,
+    n_steps: int,
+    area_matched: bool,
+    use_effective_ratio: bool,
+    effective_ratio_type: str,
+    metrics: dict,
+    extra_fields: dict | None = None,
+) -> dict:
+    """Build a standardized results.csv row shared across all experiment scripts."""
+    row = {
+        "img_idx": int(img_idx),
+        "img_path": img_path,
+        "source_path": source_path,
+        "class_name": class_name,
+        "imagenet_cls": int(imagenet_cls),
+        "pred_cls": int(pred_cls),
+        "correct": int(is_correct),
+        "orig_conf": float(orig_conf),
+        "architecture": architecture,
+        "xai_method": xai_method,
+        "fill_strategy": fill_strategy,
+        "insertion_baseline": insertion_baseline,
+        "n_steps": int(n_steps),
+        "area_matched": bool(area_matched),
+        "use_effective_mask_ratio": bool(use_effective_ratio),
+        "effective_ratio_type": effective_ratio_type if use_effective_ratio else "nominal",
+    }
+    if extra_fields:
+        row.update(extra_fields)
+    row.update(metrics)
+    return row

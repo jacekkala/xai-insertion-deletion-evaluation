@@ -61,9 +61,9 @@ pip install -r requirements.txt
 ### 2. Download Imagenette-160
 
 ```bash
-wget https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-160.tgz
-tar -xzf imagenette2-160.tgz
-mv imagenette2-160 data/external/imagenette2-160
+wget https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz
+tar -xzf imagenette2-320.tgz
+mv imagenette2-320 data/external/imagenette2-320
 ```
 
 See `data/README.md` for details.
