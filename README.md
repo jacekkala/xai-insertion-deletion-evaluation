@@ -58,7 +58,7 @@ Image → CNN → XAI → saliency map → mask → perturbation → CNN confide
 pip install -r requirements.txt
 ```
 
-### 2. Download Imagenette-160
+### 2. Download Imagenette-320
 
 ```bash
 wget https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz
