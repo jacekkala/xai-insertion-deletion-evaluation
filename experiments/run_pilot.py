@@ -32,7 +32,7 @@ from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
 from src.xai_eval.utils.lama import load_lama
-
+from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
 
 
 def get_perturb_fn(strategy: str, lama_model, cfg: dict):
@@ -51,17 +51,6 @@ def get_perturb_fn(strategy: str, lama_model, cfg: dict):
         )
     else:
         raise ValueError(f"Unknown strategy: {strategy}")
-
-
-def build_mask(strategy: str, saliency: np.ndarray, ratio: float, cfg: dict) -> np.ndarray:
-    morph_cfg = cfg.get("morph_lama", {})
-    if strategy == "morph_lama":
-        return mask_utils.prepare_morph_mask(
-            saliency, ratio,
-            closing_kernel=morph_cfg.get("closing_kernel", 9),
-            dilation_kernel=morph_cfg.get("dilation_kernel", 11),
-        )
-    return mask_utils.create_top_ratio_mask(saliency, ratio)
 
 
 def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str = None):
@@ -130,33 +119,22 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 pred_cls = int(model(tensor_i).argmax(dim=1))
             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
 
-            flat_idx = np.argsort(sal_i.flatten())[::-1]
-            steps_grid = np.linspace(0.0, 1.0, n_steps)
             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
             for strat in strategies:
                 perturb_fn = get_perturb_fn(strat, lama_model, cfg)
 
-                del_imgs, ins_imgs = [], []
-                for ratio in steps_grid:
-                    mask = build_mask(strat, sal_i, float(ratio), cfg)
-                    del_imgs.append(
-                        perturb_fn(rgb_i, mask) if mask.max() > 0 and ratio > 0 else rgb_i.copy()
-                    )
-                    ins_img = bg.copy()
-                    if ratio > 0:
-                        k = int(ratio * sal_i.size)
-                        fm = np.zeros(sal_i.size, dtype=bool)
-                        fm[flat_idx[:k]] = True
-                        ins_img[fm.reshape(sal_i.shape)] = rgb_i[fm.reshape(sal_i.shape)]
-                    ins_imgs.append(ins_img)
-
-                get_conf_fn = lambda imgs, cls: get_confidence_batch(imgs, cls, model, preprocess, device)
-                m = compute_all_metrics(
-                    get_conf_fn(del_imgs, imagenet_cls),
-                    get_conf_fn(ins_imgs, imagenet_cls),
-                    steps_grid,
+                metrics, _ = evaluate_image(
+                    image=rgb_i,
+                    saliency=sal_i,
+                    perturb_fn=perturb_fn,
+                    mask_fn=make_mask_fn(strat, cfg.get("morph_lama", {}), area_matched=True),
+                    get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+                    class_idx=imagenet_cls,
+                    n_steps=n_steps,
+                    insertion_background=bg,
                     lam=lam,
+                    axis="mask",
                 )
                 image_results.append({
                     "img_idx": img_idx,
@@ -168,7 +146,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                     "orig_conf": orig_conf,
                     "xai_method": "gradcam",
                     "fill_strategy": strat,
-                    **m,
+                    **metrics,
                 })
 
             if len(image_results) != len(strategies):

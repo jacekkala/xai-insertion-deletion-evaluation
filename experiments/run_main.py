@@ -88,6 +88,7 @@ from src.xai_eval.evaluation.insertion_deletion import compute_curves
 from src.xai_eval.evaluation.residual_information import (
     residual_confidence,
 )
+from src.xai_eval.evaluation.ood import build_ood_scorer, ood_curve_metrics
 from src.xai_eval.utils.lama import load_lama
 
 
@@ -521,6 +522,10 @@ def run(
 
     metrics_cfg = cfg.get("metrics", {})
     morph_cfg = cfg.get("morph_lama", {})
+    
+    ood_scorer = None
+    if metrics_cfg.get("ood", False):
+        ood_scorer = build_ood_scorer(cfg, model, preprocess, device, data_root, output_root, logger)
 
     residual_targets = (
         cfg.get("residual_confidence", {})
@@ -803,6 +808,7 @@ def run(
                         class_idx=imagenet_cls,
                         n_steps=n_steps,
                         insertion_background=insertion_background,
+                        ood_fn=ood_scorer,
                     )
 
                     nominal_ratios = np.asarray(
@@ -875,6 +881,10 @@ def run(
                         lam=lambda_value
                     )
                     metrics.update(multi_metrics)
+                    
+                    if ood_scorer is not None:
+                        metrics.update(ood_curve_metrics(
+                            curves["deletion_ood"], deletion_mask_ratios, ood_scorer.reference))
 
                     if metrics_cfg.get(
                         "residual_confidence",

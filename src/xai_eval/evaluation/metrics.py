@@ -1,7 +1,7 @@
 from __future__ import annotations
 import numpy as np
 
-def _validate_curve(scores: np.ndarray, ratios: np.ndarray, name: str) -> tuple[np.ndarray, np.ndarray]:
+def _validate_curve(scores, ratios, name):
     y = np.asarray(scores, dtype=float)
     x = np.asarray(ratios, dtype=float)
     if y.ndim != 1 or x.ndim != 1 or len(y) != len(x):
@@ -16,46 +16,45 @@ def _validate_curve(scores: np.ndarray, ratios: np.ndarray, name: str) -> tuple[
         raise ValueError(f"{name}: ratios must be non-decreasing")
     return x, y
 
-def curve_auc(scores: np.ndarray, ratios: np.ndarray, name: str = "curve") -> float:
+def curve_auc(scores, ratios, name: str = "curve", normalize: bool = False) -> float:
+    """Trapezoidal AUC. With normalize=True the area is divided by the x-span, so curves
+    covering different spans (e.g. 'changed' axis) are comparable."""
     x, y = _validate_curve(scores, ratios, name)
-    return float(np.trapezoid(y, x))
+    area = float(np.trapezoid(y, x))
+    if normalize:
+        span = float(x[-1] - x[0])
+        if span <= 0:
+            raise ValueError(f"{name}: zero x-span, cannot normalize")
+        area /= span
+    return area
 
-def delta_tv(curve: np.ndarray) -> float:
+def delta_tv(curve) -> float:
     curve = np.asarray(curve, dtype=float)
     if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
         raise ValueError("Curve must be a finite 1D array with at least two points")
     tv = float(np.sum(np.abs(np.diff(curve))))
-    endpoint = abs(float(curve[-1] - curve[0]))
-    return max(0.0, tv - endpoint)
+    return max(0.0, tv - abs(float(curve[-1] - curve[0])))
 
-def stability_penalized_faithfulness(auc_gap: float, dtv_total: float, lambda_: float = 1.0) -> float:
+def stability_penalized_faithfulness(auc_gap, dtv_total, lambda_: float = 1.0) -> float:
     if not np.isfinite(lambda_) or lambda_ < 0:
         raise ValueError("lambda_ must be finite and non-negative")
     if not np.isfinite(auc_gap) or not np.isfinite(dtv_total) or dtv_total < 0:
         raise ValueError("SPFS inputs must be finite and dtv_total non-negative")
     return float(auc_gap * np.exp(-lambda_ * dtv_total))
 
-def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios: np.ndarray, 
-                        ins_ratios: np.ndarray | None = None, lam: float = 1.0) -> dict:
+def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None, lam: float = 1.0) -> dict:
     del_curve = np.asarray(del_curve, dtype=float)
     ins_curve = np.asarray(ins_curve, dtype=float)
     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
-    
     auc_del = curve_auc(del_curve, del_ratios, "deletion")
     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
     auc_gap = auc_ins - auc_del
-    dtv_del = delta_tv(del_curve)
-    dtv_ins = delta_tv(ins_curve)
+    dtv_del, dtv_ins = delta_tv(del_curve), delta_tv(ins_curve)
     dtv_total = dtv_del + dtv_ins
-    
     return {
-        "auc_del": auc_del,
-        "auc_ins": auc_ins,
-        "auc_gap": auc_gap,
-        "dtv_del": dtv_del,
-        "dtv_ins": dtv_ins,
-        "dtv_total": dtv_total,
-        "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
+        "auc_del": auc_del, "auc_ins": auc_ins, "auc_gap": auc_gap,
+        "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total,
+        "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam),
     }
 
 def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tolerance: float = 1e-6) -> int:

@@ -37,8 +37,14 @@ metrics:
   oa: true
   delta_tv: true
   spfs: true
-  ood: true
   residual_confidence: true
+  ood: true
+
+ood:
+  reference_split: train      # MUSI różnić się od dataset.split (walidowane)
+  n_reference_images: 2000    # stratyfikowane, ~200/klasę
+  cal_fraction: 0.2           # część referencji do kalibracji percentyli
+  batch_size: 64
 
 spfs:
   lambda: 1.0

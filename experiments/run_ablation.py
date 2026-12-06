@@ -30,6 +30,7 @@ from src.xai_eval.xai import gradcam
 from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import blur, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
+from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
 
 
 def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str = None):
@@ -75,7 +76,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     morph_cfg = cfg.get("morph_lama", {})
     closing_kernel = morph_cfg.get("closing_kernel", 9)
     dilation_kernel = morph_cfg.get("dilation_kernel", 11)
-    steps_grid = np.linspace(0.0, 1.0, n_steps)
     results_path = os.path.join(run_dir, "results.csv")
 
     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset)):
@@ -97,40 +97,32 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 use_dilation = variant.get("dilation", False)
                 use_pre_blur = variant.get("pre_blur", False)
 
-                del_imgs, ins_imgs = [], []
-                for ratio in steps_grid:
-                    mask = mask_utils.prepare_morph_mask(
-                        sal_i, float(ratio),
-                        closing_kernel=closing_kernel,
-                        dilation_kernel=dilation_kernel,
-                        use_closing=use_closing,
-                        use_dilation=use_dilation,
-                    )
-                    del_imgs.append(
-                        morph_lama.perturb(rgb_i, mask, lama_model, context_kernel=closing_kernel, pre_blur=use_pre_blur)
-                        if mask.max() > 0 and ratio > 0 else rgb_i.copy()
-                    )
-                    ins_img = bg.copy()
-                    if ratio > 0:
-                        k = int(ratio * sal_i.size)
-                        fm = np.zeros(sal_i.size, dtype=bool)
-                        fm[flat_idx[:k]] = True
-                        ins_img[fm.reshape(sal_i.shape)] = rgb_i[fm.reshape(sal_i.shape)]
-                    ins_imgs.append(ins_img)
+                variant_mask_cfg = {
+                    "closing_kernel": closing_kernel,
+                    "dilation_kernel": dilation_kernel,
+                    "use_closing": use_closing,
+                    "use_dilation": use_dilation,
+                }
 
-                get_conf = lambda imgs, cls: get_confidence_batch(imgs, cls, model, preprocess, device)
-                m = compute_all_metrics(
-                    get_conf(del_imgs, imagenet_cls),
-                    get_conf(ins_imgs, imagenet_cls),
-                    steps_grid,
+                metrics, _ = evaluate_image(
+                    image=rgb_i,
+                    saliency=sal_i,
+                    perturb_fn=lambda im, m, pb=use_pre_blur: morph_lama.perturb(
+                        im, m, lama_model, context_kernel=closing_kernel, pre_blur=pb),
+                    mask_fn=make_mask_fn("morph_lama", variant_mask_cfg, area_matched=True),
+                    get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+                    class_idx=imagenet_cls,
+                    n_steps=n_steps,
+                    insertion_background=bg,
                     lam=lam,
+                    axis="mask",
                 )
                 image_results.append({
                     "img_idx": img_idx, "img_path": img_basename,
                     "class_name": class_name, "orig_conf": orig_conf,
                     "variant": vname, "use_closing": use_closing,
                     "use_dilation": use_dilation, "use_pre_blur": use_pre_blur,
-                    **m,
+                    **metrics,
                 })
 
             if len(image_results) != len(variants):

@@ -29,6 +29,7 @@ from src.xai_eval.xai import gradcam
 from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import blur, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
+from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
 
 
 def load_completed_combos(run_dir: str) -> set:
@@ -105,7 +106,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
 
     for dil_k, n_steps, lam, seed in combos:
         set_all_seeds(seed)
-        steps_grid = np.linspace(0.0, 1.0, n_steps)
 
         for img_idx, (img_path, imagenet_cls, class_name) in enumerate(
             tqdm(dataset, desc=f"k={dil_k} steps={n_steps} lam={lam} seed={seed}", leave=False)
@@ -118,35 +118,29 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
                 orig_conf = get_confidence(tensor_i, imagenet_cls, model)
                 sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
-                flat_idx = np.argsort(sal_i.flatten())[::-1]
                 bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
-                del_imgs, ins_imgs = [], []
-                for ratio in steps_grid:
-                    mask = mask_utils.prepare_morph_mask(sal_i, float(ratio), closing_kernel=closing_kernel, dilation_kernel=dil_k)
-                    del_imgs.append(
-                        morph_lama.perturb(rgb_i, mask, lama_model, context_kernel=closing_kernel, pre_blur=use_pre_blur) if mask.max() > 0 and ratio > 0 else rgb_i.copy()
-                    )
-                    ins_img = bg.copy()
-                    if ratio > 0:
-                        k = int(ratio * sal_i.size)
-                        fm = np.zeros(sal_i.size, dtype=bool)
-                        fm[flat_idx[:k]] = True
-                        ins_img[fm.reshape(sal_i.shape)] = rgb_i[fm.reshape(sal_i.shape)]
-                    ins_imgs.append(ins_img)
-
-                get_conf = lambda imgs, cls: get_confidence_batch(imgs, cls, model, preprocess, device)
-                m = compute_all_metrics(
-                    get_conf(del_imgs, imagenet_cls),
-                    get_conf(ins_imgs, imagenet_cls),
-                    steps_grid,
+                metrics, _ = evaluate_image(
+                    image=rgb_i,
+                    saliency=sal_i,
+                    perturb_fn=lambda im, m: morph_lama.perturb(
+                        im, m, lama_model, context_kernel=closing_kernel, pre_blur=use_pre_blur),
+                    mask_fn=make_mask_fn(
+                        "morph_lama",
+                        {"closing_kernel": closing_kernel, "dilation_kernel": dil_k},
+                        area_matched=True),
+                    get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+                    class_idx=imagenet_cls,
+                    n_steps=n_steps,
+                    insertion_background=bg,
                     lam=lam,
+                    axis="mask",
                 )
                 row = {
                     "img_idx": img_idx, "img_path": os.path.basename(img_path),
                     "class_name": class_name, "orig_conf": orig_conf,
                     "dilation_kernel": dil_k, "n_steps": n_steps, "lambda": lam, "seed": seed,
-                    **m,
+                    **metrics,
                 }
                 append_results_csv([row], results_path)
                 update_combo_checkpoint(run_dir, [combo_key])

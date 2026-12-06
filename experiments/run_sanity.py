@@ -31,6 +31,8 @@ from src.xai_eval.xai import gradcam, gradcam_pp, scorecam, random_cam
 from src.xai_eval.perturbation import masks as mask_utils
 from src.xai_eval.perturbation import zeros, blur, lama, morph_lama
 from src.xai_eval.evaluation.metrics import compute_all_metrics
+from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+from src.xai_eval.utils.failures import FailureTracker
 
 
 XAI_REGISTRY = {
@@ -60,11 +62,6 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     logger = setup_logger("sanity", os.path.join(run_dir, "run.log"))
     if not resume_dir:
         save_config(cfg, os.path.join(run_dir, "config.yaml"))
-    save_environment(run_dir)
-    logger.info(f"Device: {device} | Run: {run_dir}")
-
-    logger = setup_logger("sanity", os.path.join(run_dir, "run.log"))
-    save_config(cfg, os.path.join(run_dir, "config.yaml"))
     save_environment(run_dir)
     logger.info(f"Device: {device} | Run: {run_dir}")
 
@@ -148,36 +145,20 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
                 else:
                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers,)
 
-                flat_idx = np.argsort(sal_i.flatten())[::-1]
-                bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
-                
-                for strat in strategies:
-                    del_imgs, ins_imgs = [], []
-                    for ratio in steps_grid:
-                        mask = mask_dispatch(strat, sal_i, float(ratio))
-                        del_imgs.append(
-                            perturb_dispatch(strat, rgb_i, mask) if mask.max() > 0 and ratio > 0 else rgb_i.copy()
-                        )
-                        ins_img = bg.copy()
-                        if ratio > 0:
-                            k = int(ratio * sal_i.size)
-                            fm = np.zeros(sal_i.size, dtype=bool)
-                            fm[flat_idx[:k]] = True
-                            ins_img[fm.reshape(sal_i.shape)] = rgb_i[fm.reshape(sal_i.shape)]
-                        ins_imgs.append(ins_img)
+                bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, np.uint8))   # raz na obraz i metodę XAI
 
-                    get_conf = lambda imgs, cls: get_confidence_batch(imgs, cls, model, preprocess, device)
-                    m = compute_all_metrics(
-                        get_conf(del_imgs, imagenet_cls),
-                        get_conf(ins_imgs, imagenet_cls),
-                        steps_grid,
-                        lam=lam,
-                    )
+                for strat in strategies:
+                    metrics, _ = evaluate_image(
+                        image=rgb_i, saliency=sal_i,
+                        perturb_fn=lambda im, m, s=strat: perturb_dispatch(s, im, m),
+                        mask_fn=make_mask_fn(strat, morph_cfg, area_matched=True),
+                        get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+                        class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, lam=lam, axis="mask")
                     image_results.append({
                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,
                         "xai_method": xai_name, "fill_strategy": strat,
-                        **m,
+                        **metrics,
                     })
 
             expected_rows = len(xai_methods) * len(strategies)
