@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .stability import delta_tv
 import numpy as np
 
 def _validate_curve(scores, ratios, name):
@@ -27,13 +28,6 @@ def curve_auc(scores, ratios, name: str = "curve", normalize: bool = False) -> f
             raise ValueError(f"{name}: zero x-span, cannot normalize")
         area /= span
     return area
-
-def delta_tv(curve) -> float:
-    curve = np.asarray(curve, dtype=float)
-    if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
-        raise ValueError("Curve must be a finite 1D array with at least two points")
-    tv = float(np.sum(np.abs(np.diff(curve))))
-    return max(0.0, tv - abs(float(curve[-1] - curve[0])))
 
 def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None) -> dict:
     del_curve = np.asarray(del_curve, dtype=float)
