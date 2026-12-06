@@ -58,9 +58,10 @@ def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios
         "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
     }
 
-def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray, 
-                               mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray, lam: float = 1.0) -> dict:
-    """Calculate three Deletion AUC variants from one set of model predictions."""
+def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray,
+                               mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray,
+                               lam: float = 1.0) -> dict:
+    """Calculate Deletion AUC variants without invalidating primary metrics when the changed axis is non-monotonic."""
     del_curve = np.asarray(del_curve, dtype=float)
     ins_curve = np.asarray(ins_curve, dtype=float)
     nominal_ratios = np.asarray(nominal_ratios, dtype=float)
@@ -72,19 +73,35 @@ def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nom
     dtv_del = delta_tv(del_curve)
     dtv_ins = delta_tv(ins_curve)
     dtv_total = dtv_del + dtv_ins
-    result = {
-        "auc_ins": auc_ins,
-        "dtv_del": dtv_del,
-        "dtv_ins": dtv_ins,
-        "dtv_total": dtv_total
-    }
+    result = {"auc_ins": auc_ins, "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total}
 
     for name, ratios in [("nominal", nominal_ratios), ("mask", mask_ratios), ("changed", changed_ratios)]:
+        if ratios.ndim != 1 or len(ratios) != len(del_curve):
+            raise ValueError(f"deletion_{name}: invalid axis shape")
+        if not np.isfinite(ratios).all() or np.any((ratios < 0) | (ratios > 1)):
+            raise ValueError(f"deletion_{name}: invalid axis values")
+
+        nonmonotonic = bool(np.any(np.diff(ratios) < -1e-10))
+        repeated = int(np.sum(np.abs(np.diff(ratios)) <= 1e-10))
+        result[f"deletion_axis_nonmonotonic_{name}"] = nonmonotonic
+        result[f"deletion_axis_repeated_{name}"] = repeated
+        result[f"deletion_axis_start_{name}"] = float(ratios[0])
+        result[f"deletion_axis_end_{name}"] = float(ratios[-1])
+        result[f"deletion_axis_span_{name}"] = float(ratios[-1] - ratios[0])
+
+        if nonmonotonic and name != "changed":
+            raise ValueError(f"deletion_{name}: primary axis must be non-decreasing")
+
+        if nonmonotonic:
+            result[f"auc_del_{name}"] = float("nan")
+            result[f"auc_gap_{name}"] = float("nan")
+            result[f"spfs_{name}"] = float("nan")
+            continue
+
         auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
         auc_gap = auc_ins - auc_del
         result[f"auc_del_{name}"] = auc_del
         result[f"auc_gap_{name}"] = auc_gap
         result[f"spfs_{name}"] = stability_penalized_faithfulness(auc_gap, dtv_total, lam)
-        result[f"deletion_axis_end_{name}"] = float(ratios[-1])
 
     return result
