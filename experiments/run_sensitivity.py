@@ -1,5 +1,5 @@
 """
-Sensitivity analysis: effect of kernel sizes, n_steps, and seed.
+Sensitivity analysis: effect of kernel sizes, n_steps, and sampling seed.
 
 Usage:
     python experiments/run_sensitivity.py --config configs/sensitivity.yaml
@@ -20,7 +20,7 @@ from tqdm import tqdm
 from src.xai_eval.utils.config import load_config, save_config
 from src.xai_eval.utils.seeds import set_all_seeds
 from src.xai_eval.utils.io import (
-    make_run_dir, append_results_csv, load_completed_paths, update_checkpoint,
+    make_run_dir, save_environment, append_results_csv, load_completed_paths, update_checkpoint,
 )
 from src.xai_eval.utils.logging import setup_logger
 from src.xai_eval.models import load_model, get_preprocess, get_confidence_batch
@@ -30,6 +30,67 @@ from src.xai_eval.xai import gradcam
 from src.xai_eval.perturbation import blur, morph_lama
 from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
 from src.xai_eval.utils.lama import load_lama
+
+
+def _validate_sensitivity_params(sens: dict, default_seed: int) -> tuple[list[int], list[int], list[int]]:
+    dilation_kernels = [int(k) for k in sens.get("dilation_kernels", [])]
+    if not dilation_kernels:
+        raise ValueError("sensitivity.dilation_kernels cannot be empty.")
+    for k in dilation_kernels:
+        if k < 1 or k % 2 == 0:
+            raise ValueError(f"sensitivity.dilation_kernels must contain positive odd integers, got {k}.")
+
+    evaluation_steps = [int(s) for s in sens.get("evaluation_steps", [])]
+    if not evaluation_steps:
+        raise ValueError("sensitivity.evaluation_steps cannot be empty.")
+    for s in evaluation_steps:
+        if s < 2:
+            raise ValueError(f"sensitivity.evaluation_steps must contain integers >= 2, got {s}.")
+
+    raw_seeds = sens.get("seeds", [default_seed])
+    if not raw_seeds:
+        raise ValueError("sensitivity.seeds cannot be empty.")
+    seeds = list(dict.fromkeys(int(sd) for sd in raw_seeds))
+
+    return dilation_kernels, evaluation_steps, seeds
+
+
+def build_sampling_plan(
+    data_root: str,
+    split: str,
+    n_images: int,
+    seeds: list[int],
+) -> list[tuple[str, int, str, list[tuple[int, int]]]]:
+    """
+    Build stratified dataset samples for each seed in `seeds` and deduplicate
+    overlapping images so each unique image is evaluated on GPU only once.
+
+    Returns a list of:
+        (img_path, imagenet_cls, class_name, [(seed, sample_idx), ...])
+    """
+    unique_images: dict[str, dict] = {}
+
+    for seed in seeds:
+        entries = build_imagenette_dataset(data_root, split, n_images, seed=seed)
+        for sample_idx, (img_path, imagenet_cls, class_name) in enumerate(entries):
+            if img_path not in unique_images:
+                unique_images[img_path] = {
+                    "img_path": img_path,
+                    "imagenet_cls": imagenet_cls,
+                    "class_name": class_name,
+                    "memberships": [],
+                }
+            unique_images[img_path]["memberships"].append((seed, sample_idx))
+
+    return [
+        (
+            item["img_path"],
+            item["imagenet_cls"],
+            item["class_name"],
+            item["memberships"],
+        )
+        for item in unique_images.values()
+    ]
 
 
 def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str = None):
@@ -51,6 +112,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     logger = setup_logger("sensitivity", os.path.join(run_dir, "run.log"))
     if not resume_dir:
         save_config(cfg, os.path.join(run_dir, "config.yaml"))
+    save_environment(run_dir)
 
     completed = load_completed_paths(run_dir)
     if completed:
@@ -65,33 +127,42 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
     except Exception as e:
         raise RuntimeError("LaMa initialization failed. Sensitivity experiment aborted.") from e
 
-    dataset = build_imagenette_dataset(
-        data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"]
-    )
     sens = cfg["sensitivity"]
+    dilation_kernels, evaluation_steps, seeds = _validate_sensitivity_params(
+        sens, int(cfg["experiment"]["seed"])
+    )
+
+    sampling_plan = build_sampling_plan(
+        data_root=data_root,
+        split=cfg["dataset"]["split"],
+        n_images=int(cfg["dataset"]["n_images"]),
+        seeds=seeds,
+    )
+
     morph_cfg = cfg.get("morph_lama", {})
-    closing_kernel = morph_cfg.get("closing_kernel", 9)
-    context_kernel = morph_cfg.get("context_kernel", closing_kernel)
-    use_pre_blur = morph_cfg.get("pre_blur", True)
+    closing_kernel = int(morph_cfg.get("closing_kernel", 9))
+    context_kernel = int(morph_cfg.get("context_kernel", closing_kernel))
+    use_pre_blur = bool(morph_cfg.get("pre_blur", True))
     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+    area_matched = bool(cfg["evaluation"].get("area_matched", True))
+    max_area_error = float(cfg["evaluation"].get("max_area_error", 0.02))
     primary_axis = "mask" if use_effective_ratio else "nominal"
     results_path = os.path.join(run_dir, "results.csv")
     total_rows = 0
     correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
     min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
 
-    combos = list(product(
-        sens["dilation_kernels"],
-        sens["evaluation_steps"],
-        sens["seeds"],
-    ))
-    to_process = sum(os.path.basename(p) not in completed for p, _, _ in dataset)
+    hyperparam_combos = list(product(dilation_kernels, evaluation_steps))
+    to_process = sum(os.path.basename(p) not in completed for p, _, _, _ in sampling_plan)
     logger.info(
-        f"Dataset: {len(dataset)} images | To process: {to_process} | "
-        f"Grid: {len(combos)} combinations per image"
+        f"Seeds: {seeds} ({len(seeds)} samples x {cfg['dataset']['n_images']} images) | "
+        f"Unique images: {len(sampling_plan)} | To process: {to_process} | "
+        f"Hyperparam grid: {len(hyperparam_combos)} combinations per unique image"
     )
 
-    for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
+    for unique_idx, (img_path, imagenet_cls, class_name, memberships) in enumerate(
+        tqdm(sampling_plan, desc="Unique Images")
+    ):
         img_basename = os.path.basename(img_path)
         if img_basename in completed:
             continue
@@ -126,39 +197,43 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
 
-            for dil_k, n_steps, seed in tqdm(combos, desc=img_basename, leave=False):
-                set_all_seeds(seed)
+            for dil_k, n_steps in tqdm(hyperparam_combos, desc=img_basename, leave=False):
                 metrics, _ = evaluate_image(
                     image=rgb_i,
                     saliency=sal_i,
-                    perturb_fn=lambda im, m: morph_lama.perturb(
-                        im, m, lama_model, context_kernel=context_kernel, pre_blur=use_pre_blur
+                    perturb_fn=lambda im, m, ctx_k=context_kernel, pb=use_pre_blur: morph_lama.perturb(
+                        im, m, lama_model, context_kernel=ctx_k, pre_blur=pb
                     ),
                     mask_fn=make_mask_fn(
                         "morph_lama",
                         {"closing_kernel": closing_kernel, "dilation_kernel": dil_k},
-                        area_matched=True,
+                        area_matched=area_matched,
                     ),
                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
                     class_idx=imagenet_cls,
                     n_steps=n_steps,
                     insertion_background=bg,
                     axis=primary_axis,
+                    max_area_error=max_area_error,
                 )
-                image_results.append({
-                    "img_idx": img_idx,
-                    "img_path": img_basename,
-                    "class_name": class_name,
-                    "orig_conf": orig_conf,
-                    "dilation_kernel": dil_k,
-                    "n_steps": n_steps,
-                    "seed": seed,
-                    **metrics,
-                })
 
-            if len(image_results) != len(combos):
+                for seed, sample_idx in memberships:
+                    image_results.append({
+                        "img_idx": unique_idx,
+                        "sample_idx": sample_idx,
+                        "img_path": img_basename,
+                        "class_name": class_name,
+                        "orig_conf": orig_conf,
+                        "dilation_kernel": dil_k,
+                        "n_steps": n_steps,
+                        "seed": seed,
+                        **metrics,
+                    })
+
+            expected_rows = len(hyperparam_combos) * len(memberships)
+            if len(image_results) != expected_rows:
                 raise RuntimeError(
-                    f"Incomplete sensitivity results for {img_basename}: {len(image_results)}/{len(combos)}"
+                    f"Incomplete sensitivity results for {img_basename}: {len(image_results)}/{expected_rows}"
                 )
 
             append_results_csv(image_results, results_path)
@@ -167,7 +242,7 @@ def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str
             total_rows += len(image_results)
 
         except Exception:
-            logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+            logger.exception(f"Failed to process unique_idx={unique_idx}, path={img_path}")
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

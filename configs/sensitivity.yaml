@@ -23,6 +23,14 @@ perturbation:
 
 evaluation:
   steps: 21
+  use_effective_mask_ratio: true
+  area_matched: true
+
+morph_lama:
+  closing_kernel: 9
+  dilation_kernel: 11
+  context_kernel: 9
+  pre_blur: true
 
 sensitivity:
   dilation_kernels: [3, 7, 11, 15]
