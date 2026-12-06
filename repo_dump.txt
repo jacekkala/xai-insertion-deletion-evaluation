@@ -394,109 +394,111 @@ PLIK: experiments/run_ablation.py
  72 | 
  73 |     variants = cfg["ablation"]["variants"]
  74 |     n_steps = cfg["evaluation"]["steps"]
- 75 |     morph_cfg = cfg.get("morph_lama", {})
- 76 |     closing_kernel = morph_cfg.get("closing_kernel", 9)
- 77 |     dilation_kernel = morph_cfg.get("dilation_kernel", 11)
- 78 |     results_path = os.path.join(run_dir, "results.csv")
- 79 | 
- 80 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset)):
- 81 |         img_basename = os.path.basename(img_path)
- 82 |         if img_basename in completed:
- 83 |             continue
- 84 |         try:
- 85 |             image_results = []
- 86 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
- 87 |             with torch.no_grad():
- 88 |                 logits = model(tensor_i)
- 89 |                 probs = torch.softmax(logits, dim=1)
- 90 |                 pred_cls = int(logits.argmax(dim=1).item())
- 91 |                 orig_conf = float(probs[0, imagenet_cls].item())
- 92 | 
- 93 |             is_correct = pred_cls == imagenet_cls
- 94 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
- 95 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
- 96 | 
- 97 |             if correct_only and not is_correct:
- 98 |                 logger.warning(
- 99 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
-100 |                 )
-101 |                 update_checkpoint(run_dir, [img_basename])
-102 |                 completed.add(img_basename)
-103 |                 continue
-104 | 
-105 |             if orig_conf < min_confidence:
-106 |                 logger.warning(
-107 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
-108 |                 )
-109 |                 update_checkpoint(run_dir, [img_basename])
-110 |                 completed.add(img_basename)
-111 |                 continue
-112 | 
-113 |             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
-114 |             flat_idx = np.argsort(sal_i.flatten())[::-1]
-115 | 
-116 |             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+ 75 |     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+ 76 |     primary_axis = "mask" if use_effective_ratio else "nominal"
+ 77 |     morph_cfg = cfg.get("morph_lama", {})
+ 78 |     closing_kernel = morph_cfg.get("closing_kernel", 9)
+ 79 |     dilation_kernel = morph_cfg.get("dilation_kernel", 11)
+ 80 |     results_path = os.path.join(run_dir, "results.csv")
+ 81 | 
+ 82 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset)):
+ 83 |         img_basename = os.path.basename(img_path)
+ 84 |         if img_basename in completed:
+ 85 |             continue
+ 86 |         try:
+ 87 |             image_results = []
+ 88 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+ 89 |             with torch.no_grad():
+ 90 |                 logits = model(tensor_i)
+ 91 |                 probs = torch.softmax(logits, dim=1)
+ 92 |                 pred_cls = int(logits.argmax(dim=1).item())
+ 93 |                 orig_conf = float(probs[0, imagenet_cls].item())
+ 94 | 
+ 95 |             is_correct = pred_cls == imagenet_cls
+ 96 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+ 97 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+ 98 | 
+ 99 |             if correct_only and not is_correct:
+100 |                 logger.warning(
+101 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+102 |                 )
+103 |                 update_checkpoint(run_dir, [img_basename])
+104 |                 completed.add(img_basename)
+105 |                 continue
+106 | 
+107 |             if orig_conf < min_confidence:
+108 |                 logger.warning(
+109 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+110 |                 )
+111 |                 update_checkpoint(run_dir, [img_basename])
+112 |                 completed.add(img_basename)
+113 |                 continue
+114 | 
+115 |             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
+116 |             flat_idx = np.argsort(sal_i.flatten())[::-1]
 117 | 
-118 |             for variant in variants:
-119 |                 vname = variant["name"]
-120 |                 use_closing = variant.get("closing", False)
-121 |                 use_dilation = variant.get("dilation", False)
-122 |                 use_pre_blur = variant.get("pre_blur", False)
-123 | 
-124 |                 variant_mask_cfg = {
-125 |                     "closing_kernel": closing_kernel,
-126 |                     "dilation_kernel": dilation_kernel,
-127 |                     "use_closing": use_closing,
-128 |                     "use_dilation": use_dilation,
-129 |                 }
-130 | 
-131 |                 metrics, _ = evaluate_image(
-132 |                     image=rgb_i,
-133 |                     saliency=sal_i,
-134 |                     perturb_fn=lambda im, m, pb=use_pre_blur: morph_lama.perturb(
-135 |                         im, m, lama_model, context_kernel=closing_kernel, pre_blur=pb),
-136 |                     mask_fn=make_mask_fn("morph_lama", variant_mask_cfg, area_matched=True),
-137 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-138 |                     class_idx=imagenet_cls,
-139 |                     n_steps=n_steps,
-140 |                     insertion_background=bg,
-141 |                     axis="mask"
-142 |                 )
-143 |                 image_results.append({
-144 |                     "img_idx": img_idx, "img_path": img_basename,
-145 |                     "class_name": class_name, "orig_conf": orig_conf,
-146 |                     "variant": vname, "use_closing": use_closing,
-147 |                     "use_dilation": use_dilation, "use_pre_blur": use_pre_blur,
-148 |                     **metrics,
-149 |                 })
-150 | 
-151 |             if len(image_results) != len(variants):
-152 |                 raise RuntimeError(f"Incomplete ablation results for {img_basename}: {len(image_results)}/{len(variants)}")
-153 |             append_results_csv(image_results, results_path)
-154 |             update_checkpoint(run_dir, [img_basename])
-155 |             completed.add(img_basename)
-156 | 
-157 |         except Exception:
-158 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
-159 |         if torch.cuda.is_available():
-160 |             torch.cuda.empty_cache()
-161 | 
-162 |     logger.info(f"Done -> {results_path}")
-163 |     return results_path
-164 | 
-165 | 
-166 | def main():
-167 |     parser = argparse.ArgumentParser()
-168 |     parser.add_argument("--config", default="configs/ablation.yaml")
-169 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
-170 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
-171 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
-172 |     args = parser.parse_args()
-173 |     run(load_config(args.config), args.data, args.output, args.resume)
-174 | 
-175 | 
-176 | if __name__ == "__main__":
-177 |     main()
+118 |             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+119 | 
+120 |             for variant in variants:
+121 |                 vname = variant["name"]
+122 |                 use_closing = variant.get("closing", False)
+123 |                 use_dilation = variant.get("dilation", False)
+124 |                 use_pre_blur = variant.get("pre_blur", False)
+125 | 
+126 |                 variant_mask_cfg = {
+127 |                     "closing_kernel": closing_kernel,
+128 |                     "dilation_kernel": dilation_kernel,
+129 |                     "use_closing": use_closing,
+130 |                     "use_dilation": use_dilation,
+131 |                 }
+132 | 
+133 |                 metrics, _ = evaluate_image(
+134 |                     image=rgb_i,
+135 |                     saliency=sal_i,
+136 |                     perturb_fn=lambda im, m, pb=use_pre_blur: morph_lama.perturb(
+137 |                         im, m, lama_model, context_kernel=closing_kernel, pre_blur=pb),
+138 |                     mask_fn=make_mask_fn("morph_lama", variant_mask_cfg, area_matched=True),
+139 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+140 |                     class_idx=imagenet_cls,
+141 |                     n_steps=n_steps,
+142 |                     insertion_background=bg,
+143 |                     axis=primary_axis,
+144 |                 )
+145 |                 image_results.append({
+146 |                     "img_idx": img_idx, "img_path": img_basename,
+147 |                     "class_name": class_name, "orig_conf": orig_conf,
+148 |                     "variant": vname, "use_closing": use_closing,
+149 |                     "use_dilation": use_dilation, "use_pre_blur": use_pre_blur,
+150 |                     **metrics,
+151 |                 })
+152 | 
+153 |             if len(image_results) != len(variants):
+154 |                 raise RuntimeError(f"Incomplete ablation results for {img_basename}: {len(image_results)}/{len(variants)}")
+155 |             append_results_csv(image_results, results_path)
+156 |             update_checkpoint(run_dir, [img_basename])
+157 |             completed.add(img_basename)
+158 | 
+159 |         except Exception:
+160 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+161 |         if torch.cuda.is_available():
+162 |             torch.cuda.empty_cache()
+163 | 
+164 |     logger.info(f"Done -> {results_path}")
+165 |     return results_path
+166 | 
+167 | 
+168 | def main():
+169 |     parser = argparse.ArgumentParser()
+170 |     parser.add_argument("--config", default="configs/ablation.yaml")
+171 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+172 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
+173 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
+174 |     args = parser.parse_args()
+175 |     run(load_config(args.config), args.data, args.output, args.resume)
+176 | 
+177 | 
+178 | if __name__ == "__main__":
+179 |     main()
 
 ================================================================================
 PLIK: experiments/run_main.py
@@ -558,1030 +560,1036 @@ PLIK: experiments/run_main.py
   55 |     update_checkpoint,
   56 | )
   57 | from src.xai_eval.utils.logging import setup_logger
-  58 | 
-  59 | from src.xai_eval.models import (
-  60 |     load_model,
-  61 |     get_preprocess,
-  62 |     get_confidence,
-  63 |     get_confidence_batch,
-  64 | )
-  65 | from src.xai_eval.preprocessing import load_image
-  66 | from src.xai_eval.datasets import (
-  67 |     build_imagenette_dataset,
-  68 |     load_manifest,
-  69 |     save_manifest,
-  70 | )
-  71 | 
-  72 | from src.xai_eval.xai import (
-  73 |     gradcam,
-  74 |     gradcam_pp,
-  75 |     scorecam,
-  76 | )
-  77 | 
-  78 | from src.xai_eval.perturbation import masks as mask_utils
-  79 | from src.xai_eval.perturbation import (
-  80 |     zeros,
-  81 |     blur,
-  82 |     lama,
-  83 |     morph_lama,
-  84 | )
-  85 | 
-  86 | from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
-  87 | from src.xai_eval.evaluation.metrics import compute_multi_axis_metrics
-  88 | from src.xai_eval.evaluation.residual_information import (
-  89 |     residual_confidence,
-  90 | )
-  91 | from src.xai_eval.evaluation.ood import build_ood_scorer, ood_curve_metrics
-  92 | from src.xai_eval.utils.lama import load_lama
-  93 | 
+  58 | from src.xai_eval.utils.failures import FailureTracker
+  59 | 
+  60 | from src.xai_eval.models import (
+  61 |     load_model,
+  62 |     get_preprocess,
+  63 |     get_confidence,
+  64 |     get_confidence_batch,
+  65 | )
+  66 | from src.xai_eval.preprocessing import load_image
+  67 | from src.xai_eval.datasets import (
+  68 |     build_imagenette_dataset,
+  69 |     load_manifest,
+  70 |     save_manifest,
+  71 | )
+  72 | 
+  73 | from src.xai_eval.xai import (
+  74 |     gradcam,
+  75 |     gradcam_pp,
+  76 |     scorecam,
+  77 | )
+  78 | 
+  79 | from src.xai_eval.perturbation import masks as mask_utils
+  80 | from src.xai_eval.perturbation import (
+  81 |     zeros,
+  82 |     blur,
+  83 |     lama,
+  84 |     morph_lama,
+  85 | )
+  86 | 
+  87 | from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+  88 | from src.xai_eval.evaluation.metrics import compute_multi_axis_metrics
+  89 | from src.xai_eval.evaluation.residual_information import (
+  90 |     residual_confidence,
+  91 | )
+  92 | from src.xai_eval.evaluation.ood import build_ood_scorer, ood_curve_metrics
+  93 | from src.xai_eval.utils.lama import load_lama
   94 | 
-  95 | XAI_REGISTRY: dict[str, Callable] = {
-  96 |     "gradcam": gradcam.generate_saliency,
-  97 |     "gradcam_pp": gradcam_pp.generate_saliency,
-  98 |     "scorecam": scorecam.generate_saliency,
-  99 | }
- 100 | 
- 101 | SUPPORTED_STRATEGIES = {
- 102 |     "zeros",
- 103 |     "blur",
- 104 |     "raw_lama",
- 105 |     "morph_lama",
- 106 | }
- 107 | 
- 108 | LAMA_STRATEGIES = {
- 109 |     "raw_lama",
- 110 |     "morph_lama",
- 111 | }
- 112 | 
+  95 | 
+  96 | XAI_REGISTRY: dict[str, Callable] = {
+  97 |     "gradcam": gradcam.generate_saliency,
+  98 |     "gradcam_pp": gradcam_pp.generate_saliency,
+  99 |     "scorecam": scorecam.generate_saliency,
+ 100 | }
+ 101 | 
+ 102 | SUPPORTED_STRATEGIES = {
+ 103 |     "zeros",
+ 104 |     "blur",
+ 105 |     "raw_lama",
+ 106 |     "morph_lama",
+ 107 | }
+ 108 | 
+ 109 | LAMA_STRATEGIES = {
+ 110 |     "raw_lama",
+ 111 |     "morph_lama",
+ 112 | }
  113 | 
- 114 | def validate_config(cfg: dict) -> None:
- 115 |     """
- 116 |     Validate the most important configuration fields before starting
- 117 |     an expensive experiment.
- 118 |     """
- 119 |     required_sections = [
- 120 |         "experiment",
- 121 |         "dataset",
- 122 |         "model",
- 123 |         "xai",
- 124 |         "perturbation",
- 125 |         "evaluation",
- 126 |         "metrics",
- 127 |     ]
- 128 | 
- 129 |     missing_sections = [
- 130 |         section
- 131 |         for section in required_sections
- 132 |         if section not in cfg
- 133 |     ]
- 134 | 
- 135 |     if missing_sections:
- 136 |         raise ValueError(
- 137 |             "Missing required configuration sections: "
- 138 |             + ", ".join(missing_sections)
- 139 |         )
- 140 | 
- 141 |     xai_methods = cfg["xai"].get("methods", [])
- 142 | 
- 143 |     if not xai_methods:
- 144 |         raise ValueError(
- 145 |             "At least one XAI method must be configured."
- 146 |         )
- 147 | 
- 148 |     unknown_xai_methods = sorted(
- 149 |         set(xai_methods) - set(XAI_REGISTRY)
- 150 |     )
- 151 | 
- 152 |     if unknown_xai_methods:
- 153 |         raise ValueError(
- 154 |             "Unsupported XAI methods: "
- 155 |             + ", ".join(unknown_xai_methods)
- 156 |         )
- 157 | 
- 158 |     strategies = cfg["perturbation"].get("strategies", [])
- 159 | 
- 160 |     if not strategies:
- 161 |         raise ValueError(
- 162 |             "At least one perturbation strategy must be configured."
- 163 |         )
- 164 | 
- 165 |     unknown_strategies = sorted(
- 166 |         set(strategies) - SUPPORTED_STRATEGIES
- 167 |     )
- 168 | 
- 169 |     if unknown_strategies:
- 170 |         raise ValueError(
- 171 |             "Unsupported perturbation strategies: "
- 172 |             + ", ".join(unknown_strategies)
- 173 |         )
- 174 | 
- 175 |     n_steps = int(cfg["evaluation"].get("steps", 21))
- 176 | 
- 177 |     if n_steps < 2:
- 178 |         raise ValueError(
- 179 |             "evaluation.steps must be at least 2."
- 180 |         )
- 181 | 
- 182 |     insertion_baseline = (
- 183 |         cfg.get("insertion", {})
- 184 |         .get("baseline", "blur")
- 185 |     )
- 186 | 
- 187 |     if insertion_baseline not in {"zeros", "blur"}:
- 188 |         raise ValueError(
- 189 |             "insertion.baseline must be either 'zeros' or 'blur'."
- 190 |         )
- 191 | 
+ 114 | 
+ 115 | def validate_config(cfg: dict) -> None:
+ 116 |     """
+ 117 |     Validate the most important configuration fields before starting
+ 118 |     an expensive experiment.
+ 119 |     """
+ 120 |     required_sections = [
+ 121 |         "experiment",
+ 122 |         "dataset",
+ 123 |         "model",
+ 124 |         "xai",
+ 125 |         "perturbation",
+ 126 |         "evaluation",
+ 127 |         "metrics",
+ 128 |     ]
+ 129 | 
+ 130 |     missing_sections = [
+ 131 |         section
+ 132 |         for section in required_sections
+ 133 |         if section not in cfg
+ 134 |     ]
+ 135 | 
+ 136 |     if missing_sections:
+ 137 |         raise ValueError(
+ 138 |             "Missing required configuration sections: "
+ 139 |             + ", ".join(missing_sections)
+ 140 |         )
+ 141 | 
+ 142 |     xai_methods = cfg["xai"].get("methods", [])
+ 143 | 
+ 144 |     if not xai_methods:
+ 145 |         raise ValueError(
+ 146 |             "At least one XAI method must be configured."
+ 147 |         )
+ 148 | 
+ 149 |     unknown_xai_methods = sorted(
+ 150 |         set(xai_methods) - set(XAI_REGISTRY)
+ 151 |     )
+ 152 | 
+ 153 |     if unknown_xai_methods:
+ 154 |         raise ValueError(
+ 155 |             "Unsupported XAI methods: "
+ 156 |             + ", ".join(unknown_xai_methods)
+ 157 |         )
+ 158 | 
+ 159 |     strategies = cfg["perturbation"].get("strategies", [])
+ 160 | 
+ 161 |     if not strategies:
+ 162 |         raise ValueError(
+ 163 |             "At least one perturbation strategy must be configured."
+ 164 |         )
+ 165 | 
+ 166 |     unknown_strategies = sorted(
+ 167 |         set(strategies) - SUPPORTED_STRATEGIES
+ 168 |     )
+ 169 | 
+ 170 |     if unknown_strategies:
+ 171 |         raise ValueError(
+ 172 |             "Unsupported perturbation strategies: "
+ 173 |             + ", ".join(unknown_strategies)
+ 174 |         )
+ 175 | 
+ 176 |     n_steps = int(cfg["evaluation"].get("steps", 21))
+ 177 | 
+ 178 |     if n_steps < 2:
+ 179 |         raise ValueError(
+ 180 |             "evaluation.steps must be at least 2."
+ 181 |         )
+ 182 | 
+ 183 |     insertion_baseline = (
+ 184 |         cfg.get("insertion", {})
+ 185 |         .get("baseline", "blur")
+ 186 |     )
+ 187 | 
+ 188 |     if insertion_baseline not in {"zeros", "blur"}:
+ 189 |         raise ValueError(
+ 190 |             "insertion.baseline must be either 'zeros' or 'blur'."
+ 191 |         )
  192 | 
- 193 | def initialize_lama(
- 194 |     strategies: list[str],
- 195 |     device: torch.device,
- 196 |     logger,
- 197 | ):
- 198 |     """
- 199 |     Initialize LaMa only if a configured strategy requires it.
- 200 | 
- 201 |     Initialization failure aborts the experiment. There is deliberately
- 202 |     no fallback from LaMa to Gaussian blur because that would mix
- 203 |     experimental conditions.
- 204 |     """
- 205 |     lama_required = any(
- 206 |         strategy in LAMA_STRATEGIES
- 207 |         for strategy in strategies
- 208 |     )
- 209 | 
- 210 |     if not lama_required:
- 211 |         logger.info(
- 212 |             "LaMa is not required by the configured strategies."
- 213 |         )
- 214 |         return None
- 215 | 
- 216 |     try:
- 217 |         lama_model = load_lama(device=device)
- 218 |         logger.info("LaMa loaded successfully.")
- 219 |         return lama_model
- 220 | 
- 221 |     except Exception as exc:
- 222 |         raise RuntimeError(
- 223 |             "LaMa is required by the configured perturbation "
- 224 |             "strategies but failed to initialize. "
- 225 |             "The experiment was aborted to prevent silent "
- 226 |             "fallback to another perturbation method."
- 227 |         ) from exc
- 228 | 
+ 193 | 
+ 194 | def initialize_lama(
+ 195 |     strategies: list[str],
+ 196 |     device: torch.device,
+ 197 |     logger,
+ 198 | ):
+ 199 |     """
+ 200 |     Initialize LaMa only if a configured strategy requires it.
+ 201 | 
+ 202 |     Initialization failure aborts the experiment. There is deliberately
+ 203 |     no fallback from LaMa to Gaussian blur because that would mix
+ 204 |     experimental conditions.
+ 205 |     """
+ 206 |     lama_required = any(
+ 207 |         strategy in LAMA_STRATEGIES
+ 208 |         for strategy in strategies
+ 209 |     )
+ 210 | 
+ 211 |     if not lama_required:
+ 212 |         logger.info(
+ 213 |             "LaMa is not required by the configured strategies."
+ 214 |         )
+ 215 |         return None
+ 216 | 
+ 217 |     try:
+ 218 |         lama_model = load_lama(device=device)
+ 219 |         logger.info("LaMa loaded successfully.")
+ 220 |         return lama_model
+ 221 | 
+ 222 |     except Exception as exc:
+ 223 |         raise RuntimeError(
+ 224 |             "LaMa is required by the configured perturbation "
+ 225 |             "strategies but failed to initialize. "
+ 226 |             "The experiment was aborted to prevent silent "
+ 227 |             "fallback to another perturbation method."
+ 228 |         ) from exc
  229 | 
- 230 | def load_experiment_dataset(
- 231 |     cfg: dict,
- 232 |     data_root: str,
- 233 |     run_dir: str,
- 234 |     logger,
- 235 | ):
- 236 |     """
- 237 |     Load a frozen manifest when configured.
- 238 | 
- 239 |     A dynamically selected dataset remains available as a fallback for
- 240 |     pilot/debugging runs, but the main experiment should use a manifest.
- 241 |     """
- 242 |     dataset_cfg = cfg["dataset"]
- 243 |     manifest_path = dataset_cfg.get("manifest")
- 244 | 
- 245 |     if manifest_path:
- 246 |         manifest_path = os.path.abspath(
- 247 |             os.path.expanduser(
- 248 |                 os.path.expandvars(manifest_path)
- 249 |             )
- 250 |         )
- 251 | 
- 252 |         if not os.path.isfile(manifest_path):
- 253 |             raise FileNotFoundError(
- 254 |                 f"Configured dataset manifest does not exist: "
- 255 |                 f"{manifest_path}"
- 256 |             )
- 257 | 
- 258 |         dataset = load_manifest(manifest_path)
- 259 | 
- 260 |         logger.info(
- 261 |             f"Loaded frozen manifest: {manifest_path} "
- 262 |             f"({len(dataset)} images)"
- 263 |         )
- 264 | 
- 265 |         # Save a copy in the run directory so that the exact run input
- 266 |         # remains available even if the repository manifest changes later.
- 267 |         save_manifest(
- 268 |             dataset,
- 269 |             os.path.join(run_dir, "manifest.csv"),
- 270 |         )
- 271 | 
- 272 |         return dataset
- 273 | 
- 274 |     logger.warning(
- 275 |         "No dataset manifest was configured. "
- 276 |         "The dataset will be selected dynamically. "
- 277 |         "Use a frozen manifest for final research runs."
- 278 |     )
- 279 | 
- 280 |     dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
- 281 | 
- 282 |     save_manifest(
- 283 |         dataset,
- 284 |         os.path.join(run_dir, "manifest.csv"),
- 285 |     )
- 286 | 
- 287 |     return dataset
- 288 | 
+ 230 | 
+ 231 | def load_experiment_dataset(
+ 232 |     cfg: dict,
+ 233 |     data_root: str,
+ 234 |     run_dir: str,
+ 235 |     logger,
+ 236 | ):
+ 237 |     """
+ 238 |     Load a frozen manifest when configured.
+ 239 | 
+ 240 |     A dynamically selected dataset remains available as a fallback for
+ 241 |     pilot/debugging runs, but the main experiment should use a manifest.
+ 242 |     """
+ 243 |     dataset_cfg = cfg["dataset"]
+ 244 |     manifest_path = dataset_cfg.get("manifest")
+ 245 | 
+ 246 |     if manifest_path:
+ 247 |         manifest_path = os.path.abspath(
+ 248 |             os.path.expanduser(
+ 249 |                 os.path.expandvars(manifest_path)
+ 250 |             )
+ 251 |         )
+ 252 | 
+ 253 |         if not os.path.isfile(manifest_path):
+ 254 |             raise FileNotFoundError(
+ 255 |                 f"Configured dataset manifest does not exist: "
+ 256 |                 f"{manifest_path}"
+ 257 |             )
+ 258 | 
+ 259 |         dataset = load_manifest(manifest_path)
+ 260 | 
+ 261 |         logger.info(
+ 262 |             f"Loaded frozen manifest: {manifest_path} "
+ 263 |             f"({len(dataset)} images)"
+ 264 |         )
+ 265 | 
+ 266 |         # Save a copy in the run directory so that the exact run input
+ 267 |         # remains available even if the repository manifest changes later.
+ 268 |         save_manifest(
+ 269 |             dataset,
+ 270 |             os.path.join(run_dir, "manifest.csv"),
+ 271 |         )
+ 272 | 
+ 273 |         return dataset
+ 274 | 
+ 275 |     logger.warning(
+ 276 |         "No dataset manifest was configured. "
+ 277 |         "The dataset will be selected dynamically. "
+ 278 |         "Use a frozen manifest for final research runs."
+ 279 |     )
+ 280 | 
+ 281 |     dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
+ 282 | 
+ 283 |     save_manifest(
+ 284 |         dataset,
+ 285 |         os.path.join(run_dir, "manifest.csv"),
+ 286 |     )
+ 287 | 
+ 288 |     return dataset
  289 | 
- 290 | def make_insertion_background(
- 291 |     image: np.ndarray,
- 292 |     baseline: str,
- 293 | ) -> np.ndarray:
- 294 |     """
- 295 |     Create a shared insertion baseline.
- 296 | 
- 297 |     The same insertion baseline is used for every deletion strategy.
- 298 |     Therefore raw LaMa and Morph+LaMa are evaluated primarily as
- 299 |     deletion operators and are not presented as separate insertion
- 300 |     methods.
- 301 |     """
- 302 |     if baseline == "zeros":
- 303 |         return np.zeros_like(image)
- 304 | 
- 305 |     if baseline == "blur":
- 306 |         full_mask = np.full(
- 307 |             image.shape[:2],
- 308 |             255,
- 309 |             dtype=np.uint8,
- 310 |         )
- 311 | 
- 312 |         return blur.perturb(
- 313 |             image,
- 314 |             full_mask,
- 315 |         )
- 316 | 
- 317 |     raise ValueError(
- 318 |         f"Unsupported insertion baseline: {baseline}"
- 319 |     )
- 320 | 
+ 290 | 
+ 291 | def make_insertion_background(
+ 292 |     image: np.ndarray,
+ 293 |     baseline: str,
+ 294 | ) -> np.ndarray:
+ 295 |     """
+ 296 |     Create a shared insertion baseline.
+ 297 | 
+ 298 |     The same insertion baseline is used for every deletion strategy.
+ 299 |     Therefore raw LaMa and Morph+LaMa are evaluated primarily as
+ 300 |     deletion operators and are not presented as separate insertion
+ 301 |     methods.
+ 302 |     """
+ 303 |     if baseline == "zeros":
+ 304 |         return np.zeros_like(image)
+ 305 | 
+ 306 |     if baseline == "blur":
+ 307 |         full_mask = np.full(
+ 308 |             image.shape[:2],
+ 309 |             255,
+ 310 |             dtype=np.uint8,
+ 311 |         )
+ 312 | 
+ 313 |         return blur.perturb(
+ 314 |             image,
+ 315 |             full_mask,
+ 316 |         )
+ 317 | 
+ 318 |     raise ValueError(
+ 319 |         f"Unsupported insertion baseline: {baseline}"
+ 320 |     )
  321 | 
- 322 | def find_score_at_ratio(
- 323 |     scores: np.ndarray,
- 324 |     ratios: np.ndarray,
- 325 |     target_ratio: float,
- 326 | ) -> tuple[float, float]:
- 327 |     """
- 328 |     Return the score at the available perturbation ratio nearest to the
- 329 |     requested target.
- 330 | 
- 331 |     Returns:
- 332 |         score, actual_ratio_used
- 333 |     """
- 334 |     scores_array = np.asarray(scores, dtype=float)
- 335 |     ratios_array = np.asarray(ratios, dtype=float)
- 336 | 
- 337 |     if scores_array.size == 0:
- 338 |         raise ValueError(
- 339 |             "Cannot find residual confidence for an empty score curve."
- 340 |         )
- 341 | 
- 342 |     if scores_array.size != ratios_array.size:
- 343 |         raise ValueError(
- 344 |             "Scores and ratios must have the same number of elements."
- 345 |         )
- 346 | 
- 347 |     idx = int(
- 348 |         np.argmin(
- 349 |             np.abs(ratios_array - float(target_ratio))
- 350 |         )
- 351 |     )
- 352 | 
- 353 |     return (
- 354 |         float(scores_array[idx]),
- 355 |         float(ratios_array[idx]),
- 356 |     )
- 357 | 
+ 322 | 
+ 323 | def find_score_at_ratio(
+ 324 |     scores: np.ndarray,
+ 325 |     ratios: np.ndarray,
+ 326 |     target_ratio: float,
+ 327 | ) -> tuple[float, float]:
+ 328 |     """
+ 329 |     Return the score at the available perturbation ratio nearest to the
+ 330 |     requested target.
+ 331 | 
+ 332 |     Returns:
+ 333 |         score, actual_ratio_used
+ 334 |     """
+ 335 |     scores_array = np.asarray(scores, dtype=float)
+ 336 |     ratios_array = np.asarray(ratios, dtype=float)
+ 337 | 
+ 338 |     if scores_array.size == 0:
+ 339 |         raise ValueError(
+ 340 |             "Cannot find residual confidence for an empty score curve."
+ 341 |         )
+ 342 | 
+ 343 |     if scores_array.size != ratios_array.size:
+ 344 |         raise ValueError(
+ 345 |             "Scores and ratios must have the same number of elements."
+ 346 |         )
+ 347 | 
+ 348 |     idx = int(
+ 349 |         np.argmin(
+ 350 |             np.abs(ratios_array - float(target_ratio))
+ 351 |         )
+ 352 |     )
+ 353 | 
+ 354 |     return (
+ 355 |         float(scores_array[idx]),
+ 356 |         float(ratios_array[idx]),
+ 357 |     )
  358 | 
- 359 | def normalize_path_key(path: str) -> str:
- 360 |     """
- 361 |     Use the file name as the checkpoint key.
- 362 | 
- 363 |     Imagenette file names are normally unique. If another dataset can
- 364 |     contain duplicate file names in different directories, change this
- 365 |     function to return a relative dataset path instead.
- 366 |     """
- 367 |     return os.path.basename(path)
- 368 | 
+ 359 | 
+ 360 | def normalize_path_key(path: str) -> str:
+ 361 |     """
+ 362 |     Use the file name as the checkpoint key.
+ 363 | 
+ 364 |     Imagenette file names are normally unique. If another dataset can
+ 365 |     contain duplicate file names in different directories, change this
+ 366 |     function to return a relative dataset path instead.
+ 367 |     """
+ 368 |     return os.path.basename(path)
  369 | 
- 370 | def validate_resume_config(cfg: dict, run_dir: str) -> None:
- 371 |     """Prevent resuming an experiment with a different configuration."""
- 372 |     config_path = Path(run_dir) / "config.yaml"
- 373 |     if not config_path.exists():
- 374 |         raise FileNotFoundError(f"Cannot resume: original configuration not found: {config_path}")
- 375 |     with open(config_path, encoding="utf-8") as f:
- 376 |         original_cfg = yaml.safe_load(f)
- 377 |     if original_cfg != cfg:
- 378 |         raise ValueError("Cannot resume experiment: configuration differs from the original run.")
- 379 |     
- 380 | 
- 381 | def run(
- 382 |     cfg: dict,
- 383 |     data_root: str,
- 384 |     output_root: str = "results",
- 385 |     resume_dir: str | None = None,
- 386 | ) -> str:
- 387 |     validate_config(cfg)
- 388 | 
- 389 |     device = torch.device(
- 390 |         "cuda"
- 391 |         if torch.cuda.is_available()
- 392 |         else "cpu"
- 393 |     )
- 394 | 
- 395 |     seed = int(cfg["experiment"]["seed"])
- 396 |     set_all_seeds(seed)
- 397 | 
- 398 |     if resume_dir:
- 399 |         run_dir = os.path.abspath(resume_dir)
- 400 | 
- 401 |         if not Path(run_dir).is_dir():
- 402 |             raise FileNotFoundError(
- 403 |                 f"Resume directory does not exist: {run_dir}"
- 404 |             )
- 405 | 
- 406 |         validate_resume_config(cfg, run_dir)
- 407 | 
- 408 |     else:
- 409 |         run_dir = make_run_dir(
- 410 |             os.path.join(output_root, "main"),
- 411 |             cfg["experiment"]["name"],
- 412 |         )
- 413 | 
- 414 |     # Initialize logger for both new and resumed runs.
- 415 |     logger = setup_logger(
- 416 |         "main",
- 417 |         os.path.join(run_dir, "run.log"),
- 418 |     )
- 419 | 
- 420 |     if not resume_dir:
- 421 |         save_config(
- 422 |             cfg,
- 423 |             os.path.join(run_dir, "config.yaml"),
- 424 |         )
- 425 | 
- 426 |     save_environment(run_dir)
- 427 | 
- 428 |     logger.info(
- 429 |         f"Device: {device} | Run: {run_dir}"
- 430 |     )
- 431 | 
- 432 |     if not torch.cuda.is_available():
- 433 |         logger.warning(
- 434 |             "CUDA is not available. "
- 435 |             "The experiment will run on CPU and may be very slow, "
- 436 |             "especially for LaMa and ScoreCAM."
- 437 |         )
- 438 | 
- 439 |     completed = load_completed_paths(run_dir)
- 440 | 
- 441 |     if completed:
- 442 |         logger.info(
- 443 |             f"Resuming: {len(completed)} images "
- 444 |             f"already completed."
- 445 |         )
- 446 | 
- 447 |     architecture = cfg["model"]["architecture"]
- 448 | 
- 449 |     model, target_layers = load_model(
- 450 |         architecture,
- 451 |         device,
- 452 |     )
- 453 | 
- 454 |     preprocess = get_preprocess()
- 455 | 
- 456 |     logger.info(
- 457 |         f"Model loaded: {architecture}"
- 458 |     )
- 459 | 
- 460 |     strategies = list(
- 461 |         cfg["perturbation"]["strategies"]
- 462 |     )
- 463 | 
- 464 |     xai_methods = list(
- 465 |         cfg["xai"]["methods"]
- 466 |     )
- 467 | 
- 468 |     lama_model = initialize_lama(
- 469 |         strategies,
- 470 |         device,
- 471 |         logger,
- 472 |     )
- 473 | 
- 474 |     dataset = load_experiment_dataset(
- 475 |         cfg=cfg,
- 476 |         data_root=data_root,
- 477 |         run_dir=run_dir,
- 478 |         logger=logger,
- 479 |     )
- 480 | 
- 481 |     to_process = sum(
- 482 |         normalize_path_key(img_path) not in completed
- 483 |         for img_path, _, _ in dataset
- 484 |     )
- 485 | 
- 486 |     logger.info(
- 487 |         f"Dataset: {len(dataset)} images | "
- 488 |         f"To process: {to_process}"
- 489 |     )
- 490 | 
- 491 |     n_steps = int(
- 492 |         cfg["evaluation"].get("steps", 21)
- 493 |     )
- 494 | 
- 495 |     use_effective_ratio = bool(
- 496 |         cfg["evaluation"].get(
- 497 |             "use_effective_mask_ratio",
- 498 |             True,
- 499 |         )
- 500 |     )
- 501 | 
- 502 |     effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "mask")
- 503 | 
- 504 |     if effective_ratio_type not in {"mask", "changed"}:
- 505 |         raise ValueError(
- 506 |             "evaluation.effective_ratio_type must be "
- 507 |             "'mask' or 'changed'."
- 508 |         )
- 509 | 
- 510 |     area_matched = bool(
- 511 |         cfg["evaluation"].get("area_matched", True)
- 512 |     )
- 513 | 
- 514 |     max_area_error = float(
- 515 |         cfg["evaluation"].get("max_area_error", 0.02)
- 516 |     )
- 517 | 
- 518 |     primary_axis = "mask" if use_effective_ratio else "nominal"
- 519 | 
- 520 |     insertion_baseline = (
- 521 |         cfg.get("insertion", {})
- 522 |         .get("baseline", "blur")
- 523 |     )
- 524 | 
- 525 |     metrics_cfg = cfg.get("metrics", {})
- 526 |     morph_cfg = cfg.get("morph_lama", {})
- 527 |     
- 528 |     ood_scorer = None
- 529 |     if metrics_cfg.get("ood", False):
- 530 |         ood_scorer = build_ood_scorer(cfg, model, preprocess, device, data_root, output_root, logger)
- 531 | 
- 532 |     residual_targets = (
- 533 |         cfg.get("residual_confidence", {})
- 534 |         .get("ratios", [0.20, 0.40, 0.60])
- 535 |     )
- 536 | 
- 537 |     residual_targets = [
- 538 |         float(value)
- 539 |         for value in residual_targets
- 540 |     ]
- 541 | 
- 542 |     results_path = os.path.join(
- 543 |         run_dir,
- 544 |         "results.csv",
- 545 |     )
- 546 | 
- 547 |     failures_path = os.path.join(
- 548 |         run_dir,
- 549 |         "failures.csv",
- 550 |     )
- 551 | 
- 552 |     def perturb_dispatch(
- 553 |         strategy: str,
- 554 |         image: np.ndarray,
- 555 |         mask: np.ndarray,
- 556 |     ) -> np.ndarray:
- 557 |         """
- 558 |         Apply the selected deletion perturbation.
- 559 | 
- 560 |         No LaMa strategy is allowed to fall back silently to blur.
- 561 |         The lama.py and morph_lama.py modules should raise an exception
- 562 |         if inpainting fails.
- 563 |         """
- 564 |         if strategy == "zeros":
- 565 |             return zeros.perturb(
- 566 |                 image,
- 567 |                 mask,
- 568 |             )
- 569 | 
- 570 |         if strategy == "blur":
- 571 |             return blur.perturb(
- 572 |                 image,
- 573 |                 mask,
- 574 |             )
- 575 | 
- 576 |         if strategy == "raw_lama":
- 577 |             if lama_model is None:
- 578 |                 raise RuntimeError(
- 579 |                     "raw_lama was requested, but LaMa "
- 580 |                     "was not initialized."
- 581 |                 )
- 582 | 
- 583 |             return lama.perturb(
- 584 |                 image,
- 585 |                 mask,
- 586 |                 lama_model,
- 587 |             )
- 588 | 
- 589 |         if strategy == "morph_lama":
- 590 |             if lama_model is None:
- 591 |                 raise RuntimeError(
- 592 |                     "morph_lama was requested, but LaMa "
- 593 |                     "was not initialized."
- 594 |                 )
- 595 | 
- 596 |             return morph_lama.perturb(
- 597 |                 image,
- 598 |                 mask,
- 599 |                 lama_model,
- 600 |                 context_kernel=morph_cfg.get(
- 601 |                     "context_kernel",
- 602 |                     morph_cfg.get(
- 603 |                         "closing_kernel",
- 604 |                         9,
- 605 |                     ),
- 606 |                 ),
- 607 |                 pre_blur=morph_cfg.get(
- 608 |                     "pre_blur",
- 609 |                     True,
- 610 |                 ),
- 611 |             )
- 612 | 
- 613 |         raise ValueError(
- 614 |             f"Unknown perturbation strategy: {strategy}"
- 615 |         )
- 616 | 
- 617 |     progress = tqdm(
- 618 |         enumerate(dataset),
- 619 |         total=len(dataset),
- 620 |         desc="Images",
- 621 |     )
- 622 | 
- 623 |     successful_images = 0
- 624 |     failed_images = 0
- 625 |     skipped_images = 0
- 626 | 
- 627 |     for img_idx, (
- 628 |         img_path,
- 629 |         imagenet_cls,
- 630 |         class_name,
- 631 |     ) in progress:
- 632 |         image_key = normalize_path_key(img_path)
- 633 | 
- 634 |         if image_key in completed:
- 635 |             continue
- 636 | 
- 637 |         image_results: list[dict] = []
+ 370 | 
+ 371 | def validate_resume_config(cfg: dict, run_dir: str) -> None:
+ 372 |     """Prevent resuming an experiment with a different configuration."""
+ 373 |     config_path = Path(run_dir) / "config.yaml"
+ 374 |     if not config_path.exists():
+ 375 |         raise FileNotFoundError(f"Cannot resume: original configuration not found: {config_path}")
+ 376 |     with open(config_path, encoding="utf-8") as f:
+ 377 |         original_cfg = yaml.safe_load(f)
+ 378 |     if original_cfg != cfg:
+ 379 |         raise ValueError("Cannot resume experiment: configuration differs from the original run.")
+ 380 |     
+ 381 | 
+ 382 | def run(
+ 383 |     cfg: dict,
+ 384 |     data_root: str,
+ 385 |     output_root: str = "results",
+ 386 |     resume_dir: str | None = None,
+ 387 | ) -> str:
+ 388 |     validate_config(cfg)
+ 389 | 
+ 390 |     device = torch.device(
+ 391 |         "cuda"
+ 392 |         if torch.cuda.is_available()
+ 393 |         else "cpu"
+ 394 |     )
+ 395 | 
+ 396 |     seed = int(cfg["experiment"]["seed"])
+ 397 |     set_all_seeds(seed)
+ 398 | 
+ 399 |     if resume_dir:
+ 400 |         run_dir = os.path.abspath(resume_dir)
+ 401 | 
+ 402 |         if not Path(run_dir).is_dir():
+ 403 |             raise FileNotFoundError(
+ 404 |                 f"Resume directory does not exist: {run_dir}"
+ 405 |             )
+ 406 | 
+ 407 |         validate_resume_config(cfg, run_dir)
+ 408 | 
+ 409 |     else:
+ 410 |         run_dir = make_run_dir(
+ 411 |             os.path.join(output_root, "main"),
+ 412 |             cfg["experiment"]["name"],
+ 413 |         )
+ 414 | 
+ 415 |     # Initialize logger for both new and resumed runs.
+ 416 |     logger = setup_logger(
+ 417 |         "main",
+ 418 |         os.path.join(run_dir, "run.log"),
+ 419 |     )
+ 420 | 
+ 421 |     if not resume_dir:
+ 422 |         save_config(
+ 423 |             cfg,
+ 424 |             os.path.join(run_dir, "config.yaml"),
+ 425 |         )
+ 426 | 
+ 427 |     save_environment(run_dir)
+ 428 | 
+ 429 |     logger.info(
+ 430 |         f"Device: {device} | Run: {run_dir}"
+ 431 |     )
+ 432 | 
+ 433 |     if not torch.cuda.is_available():
+ 434 |         logger.warning(
+ 435 |             "CUDA is not available. "
+ 436 |             "The experiment will run on CPU and may be very slow, "
+ 437 |             "especially for LaMa and ScoreCAM."
+ 438 |         )
+ 439 | 
+ 440 |     completed = load_completed_paths(run_dir)
+ 441 | 
+ 442 |     if completed:
+ 443 |         logger.info(
+ 444 |             f"Resuming: {len(completed)} images "
+ 445 |             f"already completed."
+ 446 |         )
+ 447 | 
+ 448 |     architecture = cfg["model"]["architecture"]
+ 449 | 
+ 450 |     model, target_layers = load_model(
+ 451 |         architecture,
+ 452 |         device,
+ 453 |     )
+ 454 | 
+ 455 |     preprocess = get_preprocess()
+ 456 | 
+ 457 |     logger.info(
+ 458 |         f"Model loaded: {architecture}"
+ 459 |     )
+ 460 | 
+ 461 |     strategies = list(
+ 462 |         cfg["perturbation"]["strategies"]
+ 463 |     )
+ 464 | 
+ 465 |     xai_methods = list(
+ 466 |         cfg["xai"]["methods"]
+ 467 |     )
+ 468 | 
+ 469 |     lama_model = initialize_lama(
+ 470 |         strategies,
+ 471 |         device,
+ 472 |         logger,
+ 473 |     )
+ 474 | 
+ 475 |     dataset = load_experiment_dataset(
+ 476 |         cfg=cfg,
+ 477 |         data_root=data_root,
+ 478 |         run_dir=run_dir,
+ 479 |         logger=logger,
+ 480 |     )
+ 481 | 
+ 482 |     to_process = sum(
+ 483 |         normalize_path_key(img_path) not in completed
+ 484 |         for img_path, _, _ in dataset
+ 485 |     )
+ 486 | 
+ 487 |     logger.info(
+ 488 |         f"Dataset: {len(dataset)} images | "
+ 489 |         f"To process: {to_process}"
+ 490 |     )
+ 491 | 
+ 492 |     n_steps = int(
+ 493 |         cfg["evaluation"].get("steps", 21)
+ 494 |     )
+ 495 | 
+ 496 |     use_effective_ratio = bool(
+ 497 |         cfg["evaluation"].get(
+ 498 |             "use_effective_mask_ratio",
+ 499 |             True,
+ 500 |         )
+ 501 |     )
+ 502 | 
+ 503 |     effective_ratio_type = cfg["evaluation"].get("effective_ratio_type", "mask")
+ 504 | 
+ 505 |     if effective_ratio_type not in {"mask", "changed"}:
+ 506 |         raise ValueError(
+ 507 |             "evaluation.effective_ratio_type must be "
+ 508 |             "'mask' or 'changed'."
+ 509 |         )
+ 510 | 
+ 511 |     area_matched = bool(
+ 512 |         cfg["evaluation"].get("area_matched", True)
+ 513 |     )
+ 514 | 
+ 515 |     max_area_error = float(
+ 516 |         cfg["evaluation"].get("max_area_error", 0.02)
+ 517 |     )
+ 518 | 
+ 519 |     primary_axis = "mask" if use_effective_ratio else "nominal"
+ 520 | 
+ 521 |     insertion_baseline = (
+ 522 |         cfg.get("insertion", {})
+ 523 |         .get("baseline", "blur")
+ 524 |     )
+ 525 | 
+ 526 |     metrics_cfg = cfg.get("metrics", {})
+ 527 |     morph_cfg = cfg.get("morph_lama", {})
+ 528 | 
+ 529 |     ood_scorer = None
+ 530 |     if metrics_cfg.get("ood", False) and to_process > 0:
+ 531 |         ood_scorer = build_ood_scorer(cfg, model, preprocess, device, data_root, output_root, logger)
+ 532 | 
+ 533 |     residual_targets = (
+ 534 |         cfg.get("residual_confidence", {})
+ 535 |         .get("ratios", [0.20, 0.40, 0.60])
+ 536 |     )
+ 537 | 
+ 538 |     residual_targets = [
+ 539 |         float(value)
+ 540 |         for value in residual_targets
+ 541 |     ]
+ 542 | 
+ 543 |     results_path = os.path.join(
+ 544 |         run_dir,
+ 545 |         "results.csv",
+ 546 |     )
+ 547 | 
+ 548 |     failures_path = os.path.join(
+ 549 |         run_dir,
+ 550 |         "failures.csv",
+ 551 |     )
+ 552 | 
+ 553 |     def perturb_dispatch(
+ 554 |         strategy: str,
+ 555 |         image: np.ndarray,
+ 556 |         mask: np.ndarray,
+ 557 |     ) -> np.ndarray:
+ 558 |         """
+ 559 |         Apply the selected deletion perturbation.
+ 560 | 
+ 561 |         No LaMa strategy is allowed to fall back silently to blur.
+ 562 |         The lama.py and morph_lama.py modules should raise an exception
+ 563 |         if inpainting fails.
+ 564 |         """
+ 565 |         if strategy == "zeros":
+ 566 |             return zeros.perturb(
+ 567 |                 image,
+ 568 |                 mask,
+ 569 |             )
+ 570 | 
+ 571 |         if strategy == "blur":
+ 572 |             return blur.perturb(
+ 573 |                 image,
+ 574 |                 mask,
+ 575 |             )
+ 576 | 
+ 577 |         if strategy == "raw_lama":
+ 578 |             if lama_model is None:
+ 579 |                 raise RuntimeError(
+ 580 |                     "raw_lama was requested, but LaMa "
+ 581 |                     "was not initialized."
+ 582 |                 )
+ 583 | 
+ 584 |             return lama.perturb(
+ 585 |                 image,
+ 586 |                 mask,
+ 587 |                 lama_model,
+ 588 |             )
+ 589 | 
+ 590 |         if strategy == "morph_lama":
+ 591 |             if lama_model is None:
+ 592 |                 raise RuntimeError(
+ 593 |                     "morph_lama was requested, but LaMa "
+ 594 |                     "was not initialized."
+ 595 |                 )
+ 596 | 
+ 597 |             return morph_lama.perturb(
+ 598 |                 image,
+ 599 |                 mask,
+ 600 |                 lama_model,
+ 601 |                 context_kernel=morph_cfg.get(
+ 602 |                     "context_kernel",
+ 603 |                     morph_cfg.get(
+ 604 |                         "closing_kernel",
+ 605 |                         9,
+ 606 |                     ),
+ 607 |                 ),
+ 608 |                 pre_blur=morph_cfg.get(
+ 609 |                     "pre_blur",
+ 610 |                     True,
+ 611 |                 ),
+ 612 |             )
+ 613 | 
+ 614 |         raise ValueError(
+ 615 |             f"Unknown perturbation strategy: {strategy}"
+ 616 |         )
+ 617 | 
+ 618 |     progress = tqdm(
+ 619 |         enumerate(dataset),
+ 620 |         total=len(dataset),
+ 621 |         desc="Images",
+ 622 |     )
+ 623 | 
+ 624 |     tracker = FailureTracker(total=to_process)
+ 625 |     successful_images = 0
+ 626 |     failed_images = 0
+ 627 |     skipped_images = 0
+ 628 | 
+ 629 |     for img_idx, (
+ 630 |         img_path,
+ 631 |         imagenet_cls,
+ 632 |         class_name,
+ 633 |     ) in progress:
+ 634 |         image_key = normalize_path_key(img_path)
+ 635 | 
+ 636 |         if image_key in completed:
+ 637 |             continue
  638 | 
- 639 |         try:
- 640 |             _, rgb_i, _, tensor_i = load_image(
- 641 |                 img_path,
- 642 |                 preprocess=preprocess,
- 643 |                 device=device,
- 644 |             )
- 645 | 
- 646 |             with torch.no_grad():
- 647 |                 logits = model(tensor_i)
- 648 |                 probs = torch.softmax(logits, dim=1)
- 649 |                 pred_cls = int(logits.argmax(dim=1).item())
- 650 |                 orig_conf = float(probs[0, imagenet_cls].item())
- 651 | 
- 652 |             is_correct = pred_cls == imagenet_cls
+ 639 |         image_results: list[dict] = []
+ 640 | 
+ 641 |         try:
+ 642 |             _, rgb_i, _, tensor_i = load_image(
+ 643 |                 img_path,
+ 644 |                 preprocess=preprocess,
+ 645 |                 device=device,
+ 646 |             )
+ 647 | 
+ 648 |             with torch.no_grad():
+ 649 |                 logits = model(tensor_i)
+ 650 |                 probs = torch.softmax(logits, dim=1)
+ 651 |                 pred_cls = int(logits.argmax(dim=1).item())
+ 652 |                 orig_conf = float(probs[0, imagenet_cls].item())
  653 | 
- 654 |             correct_only = bool(
- 655 |                 cfg["dataset"].get(
- 656 |                     "correct_predictions_only",
- 657 |                     False,
- 658 |                 )
- 659 |             )
- 660 | 
- 661 |             min_confidence = float(
- 662 |                 cfg["dataset"].get(
- 663 |                     "min_confidence",
- 664 |                     0.0,
- 665 |                 )
- 666 |             )
- 667 | 
- 668 |             if correct_only and not is_correct:
- 669 |                 logger.warning(
- 670 |                     f"Skipping {image_key}: "
- 671 |                     f"predicted class {pred_cls}, "
- 672 |                     f"expected {imagenet_cls}."
- 673 |                 )
- 674 | 
- 675 |                 # The image is intentionally excluded according to the
- 676 |                 # configuration, so recording that decision prevents it
- 677 |                 # from being checked repeatedly after resume.
- 678 |                 update_checkpoint(
- 679 |                     run_dir,
- 680 |                     [image_key],
- 681 |                 )
- 682 | 
- 683 |                 completed.add(image_key)
- 684 |                 skipped_images += 1
- 685 | 
- 686 |                 continue
+ 654 |             is_correct = pred_cls == imagenet_cls
+ 655 | 
+ 656 |             correct_only = bool(
+ 657 |                 cfg["dataset"].get(
+ 658 |                     "correct_predictions_only",
+ 659 |                     False,
+ 660 |                 )
+ 661 |             )
+ 662 | 
+ 663 |             min_confidence = float(
+ 664 |                 cfg["dataset"].get(
+ 665 |                     "min_confidence",
+ 666 |                     0.0,
+ 667 |                 )
+ 668 |             )
+ 669 | 
+ 670 |             if correct_only and not is_correct:
+ 671 |                 logger.warning(
+ 672 |                     f"Skipping {image_key}: "
+ 673 |                     f"predicted class {pred_cls}, "
+ 674 |                     f"expected {imagenet_cls}."
+ 675 |                 )
+ 676 | 
+ 677 |                 # The image is intentionally excluded according to the
+ 678 |                 # configuration, so recording that decision prevents it
+ 679 |                 # from being checked repeatedly after resume.
+ 680 |                 update_checkpoint(
+ 681 |                     run_dir,
+ 682 |                     [image_key],
+ 683 |                 )
+ 684 | 
+ 685 |                 completed.add(image_key)
+ 686 |                 skipped_images += 1
  687 | 
- 688 |             if orig_conf < min_confidence:
- 689 |                 logger.warning(
- 690 |                     f"Skipping {image_key}: confidence "
- 691 |                     f"{orig_conf:.6f} is below "
- 692 |                     f"{min_confidence:.6f}."
- 693 |                 )
- 694 | 
- 695 |                 update_checkpoint(
- 696 |                     run_dir,
- 697 |                     [image_key],
- 698 |                 )
- 699 | 
- 700 |                 completed.add(image_key)
- 701 |                 skipped_images += 1
- 702 | 
- 703 |                 continue
+ 688 |                 continue
+ 689 | 
+ 690 |             if orig_conf < min_confidence:
+ 691 |                 logger.warning(
+ 692 |                     f"Skipping {image_key}: confidence "
+ 693 |                     f"{orig_conf:.6f} is below "
+ 694 |                     f"{min_confidence:.6f}."
+ 695 |                 )
+ 696 | 
+ 697 |                 update_checkpoint(
+ 698 |                     run_dir,
+ 699 |                     [image_key],
+ 700 |                 )
+ 701 | 
+ 702 |                 completed.add(image_key)
+ 703 |                 skipped_images += 1
  704 | 
- 705 |             insertion_background = make_insertion_background(
- 706 |                 rgb_i,
- 707 |                 insertion_baseline,
- 708 |             )
- 709 | 
- 710 |             def get_confidence_for_images(
- 711 |                 images: list[np.ndarray],
- 712 |                 class_idx: int,
- 713 |             ) -> np.ndarray:
- 714 |                 return get_confidence_batch(
- 715 |                     images,
- 716 |                     class_idx,
- 717 |                     model,
- 718 |                     preprocess,
- 719 |                     device,
- 720 |                 )
- 721 | 
- 722 |             for xai_name in xai_methods:
- 723 |                 saliency_fn = XAI_REGISTRY[xai_name]
- 724 | 
- 725 |                 sal_i = saliency_fn(
- 726 |                     model,
- 727 |                     tensor_i,
- 728 |                     imagenet_cls,
- 729 |                     target_layers,
- 730 |                 )
- 731 | 
- 732 |                 sal_i = np.asarray(
- 733 |                     sal_i,
- 734 |                     dtype=np.float32,
- 735 |                 )
- 736 | 
- 737 |                 if sal_i.shape != rgb_i.shape[:2]:
- 738 |                     raise ValueError(
- 739 |                         f"Saliency shape {sal_i.shape} "
- 740 |                         f"does not match image shape "
- 741 |                         f"{rgb_i.shape[:2]} for {image_key}."
- 742 |                     )
- 743 | 
- 744 |                 if not np.isfinite(sal_i).all():
- 745 |                     raise ValueError(
- 746 |                         f"Saliency map contains NaN or infinite "
- 747 |                         f"values for {image_key}, method={xai_name}."
- 748 |                     )
- 749 | 
- 750 |                 for strategy in strategies:
- 751 |                     perturb_fn = (
- 752 |                         lambda image, mask, selected_strategy=strategy:
- 753 |                         perturb_dispatch(
- 754 |                             selected_strategy,
- 755 |                             image,
- 756 |                             mask,
- 757 |                         )
- 758 |                     )
- 759 | 
- 760 |                     mask_fn = make_mask_fn(
- 761 |                         strategy,
- 762 |                         morph_cfg,
- 763 |                         area_matched=area_matched,
- 764 |                     )
- 765 | 
- 766 |                     metrics, curves = evaluate_image(
- 767 |                         image=rgb_i,
- 768 |                         saliency=sal_i,
- 769 |                         perturb_fn=perturb_fn,
- 770 |                         mask_fn=mask_fn,
- 771 |                         get_confidence_fn=get_confidence_for_images,
- 772 |                         class_idx=imagenet_cls,
- 773 |                         n_steps=n_steps,
- 774 |                         insertion_background=insertion_background,
- 775 |                         axis=primary_axis,
- 776 |                         max_area_error=max_area_error,
- 777 |                         ood_fn=ood_scorer,
- 778 |                     )
- 779 | 
- 780 |                     nominal_ratios = np.asarray(
- 781 |                         curves["nominal_ratios"],
- 782 |                         dtype=float,
- 783 |                     )
- 784 | 
- 785 |                     deletion_mask_ratios = np.asarray(
- 786 |                         curves["deletion_mask_ratios"],
- 787 |                         dtype=float,
- 788 |                     )
- 789 | 
- 790 |                     context_ratio = 0.0
- 791 |                     if strategy == "morph_lama":
- 792 |                         context_kernel = morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9))
- 793 |                         context_ratios = [
- 794 |                             mask_utils.context_modified_ratio(
- 795 |                                 mask_fn(sal_i, float(ratio)),
- 796 |                                 context_kernel=context_kernel,
- 797 |                                 pre_blur=morph_cfg.get("pre_blur", True),
- 798 |                             )
- 799 |                             for ratio in curves["nominal_ratios"]
- 800 |                         ]
- 801 |                         context_ratio = float(np.mean(context_ratios))
- 802 | 
- 803 |                     deletion_changed_ratios = np.asarray(
- 804 |                         curves["deletion_changed_ratios"],
- 805 |                         dtype=float,
- 806 |                     )
- 807 | 
- 808 |                     insertion_ratios = np.asarray(
- 809 |                         curves["insertion_ratios"],
- 810 |                         dtype=float,
- 811 |                     )
- 812 | 
- 813 |                     deletion_scores = np.asarray(
- 814 |                         curves["deletion_scores"],
- 815 |                         dtype=float,
- 816 |                     )
- 817 | 
- 818 |                     insertion_scores = np.asarray(
- 819 |                         curves["insertion_scores"],
- 820 |                         dtype=float,
- 821 |                     )
- 822 | 
- 823 |                     multi_metrics = compute_multi_axis_metrics(
- 824 |                         del_curve=deletion_scores,
- 825 |                         ins_curve=insertion_scores,
- 826 |                         nominal_ratios=nominal_ratios,
- 827 |                         mask_ratios=deletion_mask_ratios,
- 828 |                         changed_ratios=deletion_changed_ratios,
- 829 |                         ins_ratios=insertion_ratios
- 830 |                     )
- 831 |                     metrics.update(multi_metrics)
- 832 | 
- 833 |                     if use_effective_ratio and effective_ratio_type == "changed":
- 834 |                         deletion_x = deletion_changed_ratios
- 835 |                         metrics["auc_del"] = multi_metrics["auc_del_changed"]
- 836 |                         metrics["auc_gap"] = multi_metrics["auc_gap_changed"]
- 837 |                         metrics["deletion_axis"] = "changed"
- 838 |                     elif use_effective_ratio:
- 839 |                         deletion_x = deletion_mask_ratios
- 840 |                     else:
- 841 |                         deletion_x = nominal_ratios
- 842 |                     
- 843 |                     if ood_scorer is not None:
- 844 |                         metrics.update(ood_curve_metrics(
- 845 |                             curves["deletion_ood"], deletion_mask_ratios, ood_scorer.reference))
- 846 | 
- 847 |                     if metrics_cfg.get(
- 848 |                         "residual_confidence",
- 849 |                         False,
- 850 |                     ):
- 851 |                         for target_ratio in residual_targets:
- 852 |                             post_conf, actual_ratio = (
- 853 |                                 find_score_at_ratio(
- 854 |                                     scores=deletion_scores,
- 855 |                                     ratios=deletion_x,
- 856 |                                     target_ratio=target_ratio,
- 857 |                                 )
- 858 |                             )
- 859 | 
- 860 |                             suffix = str(
- 861 |                                 int(round(target_ratio * 100))
- 862 |                             )
- 863 | 
- 864 |                             metrics[
- 865 |                                 f"residual_conf_{suffix}"
- 866 |                             ] = residual_confidence(
- 867 |                                 orig_conf,
- 868 |                                 post_conf,
- 869 |                             )
- 870 | 
- 871 |                             metrics[
- 872 |                                 f"residual_actual_ratio_{suffix}"
- 873 |                             ] = actual_ratio
- 874 | 
- 875 |                             metrics[
- 876 |                                 f"deletion_conf_{suffix}"
- 877 |                             ] = post_conf
- 878 | 
- 879 |                     result_row = {
- 880 |                         "img_idx": img_idx,
- 881 |                         "img_path": image_key,
- 882 |                         "source_path": img_path,
- 883 |                         "class_name": class_name,
- 884 |                         "imagenet_cls": imagenet_cls,
- 885 |                         "pred_cls": pred_cls,
- 886 |                         "correct": int(is_correct),
- 887 |                         "orig_conf": orig_conf,
- 888 |                         "architecture": architecture,
- 889 |                         "xai_method": xai_name,
- 890 |                         "fill_strategy": strategy,
- 891 |                         "insertion_baseline": insertion_baseline,
- 892 |                         "n_steps": n_steps,
- 893 |                         "area_matched": area_matched,
- 894 |                         "use_effective_mask_ratio": (
- 895 |                             use_effective_ratio
- 896 |                         ),
- 897 |                         "effective_ratio_type": (
- 898 |                             effective_ratio_type
- 899 |                             if use_effective_ratio
- 900 |                             else "nominal"
- 901 |                         ),
- 902 |                         "mean_effective_mask_ratio": float(
- 903 |                             deletion_mask_ratios.mean()
- 904 |                         ),
- 905 |                         "mean_changed_ratio": float(
- 906 |                             deletion_changed_ratios.mean()
- 907 |                         ),
- 908 |                         "mean_context_modified_ratio": context_ratio,
- 909 |                         "max_effective_mask_ratio": float(
- 910 |                             deletion_mask_ratios.max()
- 911 |                         ),
- 912 |                         "max_changed_ratio": float(
- 913 |                             deletion_changed_ratios.max()
- 914 |                         ),
- 915 |                         "nominal_ratios": json.dumps(
- 916 |                             nominal_ratios.tolist()
- 917 |                         ),
- 918 |                         "deletion_mask_ratios": json.dumps(
- 919 |                             deletion_mask_ratios.tolist()
- 920 |                         ),
- 921 |                         "deletion_changed_ratios": json.dumps(
- 922 |                             deletion_changed_ratios.tolist()
- 923 |                         ),
- 924 |                         "insertion_ratios": json.dumps(
- 925 |                             insertion_ratios.tolist()
- 926 |                         ),
- 927 |                         "deletion_scores": json.dumps(
- 928 |                             deletion_scores.tolist()
- 929 |                         ),
- 930 |                         "insertion_scores": json.dumps(
- 931 |                             insertion_scores.tolist()
- 932 |                         ),
- 933 |                         "deletion_ood": json.dumps(
- 934 |                             {k: v.tolist() for k, v in curves["deletion_ood"].items()}
- 935 |                             if "deletion_ood" in curves
- 936 |                             else {}
- 937 |                         ),
- 938 |                         **metrics,
- 939 |                     }
- 940 | 
- 941 |                     image_results.append(result_row)
+ 705 |                 continue
+ 706 | 
+ 707 |             insertion_background = make_insertion_background(
+ 708 |                 rgb_i,
+ 709 |                 insertion_baseline,
+ 710 |             )
+ 711 | 
+ 712 |             def get_confidence_for_images(
+ 713 |                 images: list[np.ndarray],
+ 714 |                 class_idx: int,
+ 715 |             ) -> np.ndarray:
+ 716 |                 return get_confidence_batch(
+ 717 |                     images,
+ 718 |                     class_idx,
+ 719 |                     model,
+ 720 |                     preprocess,
+ 721 |                     device,
+ 722 |                 )
+ 723 | 
+ 724 |             for xai_name in xai_methods:
+ 725 |                 saliency_fn = XAI_REGISTRY[xai_name]
+ 726 | 
+ 727 |                 sal_i = saliency_fn(
+ 728 |                     model,
+ 729 |                     tensor_i,
+ 730 |                     imagenet_cls,
+ 731 |                     target_layers,
+ 732 |                 )
+ 733 | 
+ 734 |                 sal_i = np.asarray(
+ 735 |                     sal_i,
+ 736 |                     dtype=np.float32,
+ 737 |                 )
+ 738 | 
+ 739 |                 if sal_i.shape != rgb_i.shape[:2]:
+ 740 |                     raise ValueError(
+ 741 |                         f"Saliency shape {sal_i.shape} "
+ 742 |                         f"does not match image shape "
+ 743 |                         f"{rgb_i.shape[:2]} for {image_key}."
+ 744 |                     )
+ 745 | 
+ 746 |                 if not np.isfinite(sal_i).all():
+ 747 |                     raise ValueError(
+ 748 |                         f"Saliency map contains NaN or infinite "
+ 749 |                         f"values for {image_key}, method={xai_name}."
+ 750 |                     )
+ 751 | 
+ 752 |                 for strategy in strategies:
+ 753 |                     perturb_fn = (
+ 754 |                         lambda image, mask, selected_strategy=strategy:
+ 755 |                         perturb_dispatch(
+ 756 |                             selected_strategy,
+ 757 |                             image,
+ 758 |                             mask,
+ 759 |                         )
+ 760 |                     )
+ 761 | 
+ 762 |                     mask_fn = make_mask_fn(
+ 763 |                         strategy,
+ 764 |                         morph_cfg,
+ 765 |                         area_matched=area_matched,
+ 766 |                     )
+ 767 | 
+ 768 |                     metrics, curves = evaluate_image(
+ 769 |                         image=rgb_i,
+ 770 |                         saliency=sal_i,
+ 771 |                         perturb_fn=perturb_fn,
+ 772 |                         mask_fn=mask_fn,
+ 773 |                         get_confidence_fn=get_confidence_for_images,
+ 774 |                         class_idx=imagenet_cls,
+ 775 |                         n_steps=n_steps,
+ 776 |                         insertion_background=insertion_background,
+ 777 |                         axis=primary_axis,
+ 778 |                         max_area_error=max_area_error,
+ 779 |                         ood_fn=ood_scorer,
+ 780 |                     )
+ 781 | 
+ 782 |                     nominal_ratios = np.asarray(
+ 783 |                         curves["nominal_ratios"],
+ 784 |                         dtype=float,
+ 785 |                     )
+ 786 | 
+ 787 |                     deletion_mask_ratios = np.asarray(
+ 788 |                         curves["deletion_mask_ratios"],
+ 789 |                         dtype=float,
+ 790 |                     )
+ 791 | 
+ 792 |                     context_ratio = 0.0
+ 793 |                     if strategy == "morph_lama":
+ 794 |                         context_kernel = morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9))
+ 795 |                         context_ratios = [
+ 796 |                             mask_utils.context_modified_ratio(
+ 797 |                                 mask_fn(sal_i, float(ratio)),
+ 798 |                                 context_kernel=context_kernel,
+ 799 |                                 pre_blur=morph_cfg.get("pre_blur", True),
+ 800 |                             )
+ 801 |                             for ratio in curves["nominal_ratios"]
+ 802 |                         ]
+ 803 |                         context_ratio = float(np.mean(context_ratios))
+ 804 | 
+ 805 |                     deletion_changed_ratios = np.asarray(
+ 806 |                         curves["deletion_changed_ratios"],
+ 807 |                         dtype=float,
+ 808 |                     )
+ 809 | 
+ 810 |                     insertion_ratios = np.asarray(
+ 811 |                         curves["insertion_ratios"],
+ 812 |                         dtype=float,
+ 813 |                     )
+ 814 | 
+ 815 |                     deletion_scores = np.asarray(
+ 816 |                         curves["deletion_scores"],
+ 817 |                         dtype=float,
+ 818 |                     )
+ 819 | 
+ 820 |                     insertion_scores = np.asarray(
+ 821 |                         curves["insertion_scores"],
+ 822 |                         dtype=float,
+ 823 |                     )
+ 824 | 
+ 825 |                     multi_metrics = compute_multi_axis_metrics(
+ 826 |                         del_curve=deletion_scores,
+ 827 |                         ins_curve=insertion_scores,
+ 828 |                         nominal_ratios=nominal_ratios,
+ 829 |                         mask_ratios=deletion_mask_ratios,
+ 830 |                         changed_ratios=deletion_changed_ratios,
+ 831 |                         ins_ratios=insertion_ratios
+ 832 |                     )
+ 833 |                     metrics.update(multi_metrics)
+ 834 | 
+ 835 |                     if use_effective_ratio and effective_ratio_type == "changed":
+ 836 |                         deletion_x = deletion_changed_ratios
+ 837 |                         metrics["auc_del"] = multi_metrics["auc_del_changed"]
+ 838 |                         metrics["auc_gap"] = multi_metrics["auc_gap_changed"]
+ 839 |                         metrics["deletion_axis"] = "changed"
+ 840 |                     elif use_effective_ratio:
+ 841 |                         deletion_x = deletion_mask_ratios
+ 842 |                     else:
+ 843 |                         deletion_x = nominal_ratios
+ 844 |                     
+ 845 |                     if ood_scorer is not None:
+ 846 |                         metrics.update(ood_curve_metrics(
+ 847 |                             curves["deletion_ood"], deletion_mask_ratios, ood_scorer.reference))
+ 848 | 
+ 849 |                     if metrics_cfg.get(
+ 850 |                         "residual_confidence",
+ 851 |                         False,
+ 852 |                     ):
+ 853 |                         for target_ratio in residual_targets:
+ 854 |                             post_conf, actual_ratio = (
+ 855 |                                 find_score_at_ratio(
+ 856 |                                     scores=deletion_scores,
+ 857 |                                     ratios=deletion_x,
+ 858 |                                     target_ratio=target_ratio,
+ 859 |                                 )
+ 860 |                             )
+ 861 | 
+ 862 |                             suffix = str(
+ 863 |                                 int(round(target_ratio * 100))
+ 864 |                             )
+ 865 | 
+ 866 |                             metrics[
+ 867 |                                 f"residual_conf_{suffix}"
+ 868 |                             ] = residual_confidence(
+ 869 |                                 orig_conf,
+ 870 |                                 post_conf,
+ 871 |                             )
+ 872 | 
+ 873 |                             metrics[
+ 874 |                                 f"residual_actual_ratio_{suffix}"
+ 875 |                             ] = actual_ratio
+ 876 | 
+ 877 |                             metrics[
+ 878 |                                 f"deletion_conf_{suffix}"
+ 879 |                             ] = post_conf
+ 880 | 
+ 881 |                     result_row = {
+ 882 |                         "img_idx": img_idx,
+ 883 |                         "img_path": image_key,
+ 884 |                         "source_path": img_path,
+ 885 |                         "class_name": class_name,
+ 886 |                         "imagenet_cls": imagenet_cls,
+ 887 |                         "pred_cls": pred_cls,
+ 888 |                         "correct": int(is_correct),
+ 889 |                         "orig_conf": orig_conf,
+ 890 |                         "architecture": architecture,
+ 891 |                         "xai_method": xai_name,
+ 892 |                         "fill_strategy": strategy,
+ 893 |                         "insertion_baseline": insertion_baseline,
+ 894 |                         "n_steps": n_steps,
+ 895 |                         "area_matched": area_matched,
+ 896 |                         "use_effective_mask_ratio": (
+ 897 |                             use_effective_ratio
+ 898 |                         ),
+ 899 |                         "effective_ratio_type": (
+ 900 |                             effective_ratio_type
+ 901 |                             if use_effective_ratio
+ 902 |                             else "nominal"
+ 903 |                         ),
+ 904 |                         "mean_effective_mask_ratio": float(
+ 905 |                             deletion_mask_ratios.mean()
+ 906 |                         ),
+ 907 |                         "mean_changed_ratio": float(
+ 908 |                             deletion_changed_ratios.mean()
+ 909 |                         ),
+ 910 |                         "mean_context_modified_ratio": context_ratio,
+ 911 |                         "max_effective_mask_ratio": float(
+ 912 |                             deletion_mask_ratios.max()
+ 913 |                         ),
+ 914 |                         "max_changed_ratio": float(
+ 915 |                             deletion_changed_ratios.max()
+ 916 |                         ),
+ 917 |                         "nominal_ratios": json.dumps(
+ 918 |                             nominal_ratios.tolist()
+ 919 |                         ),
+ 920 |                         "deletion_mask_ratios": json.dumps(
+ 921 |                             deletion_mask_ratios.tolist()
+ 922 |                         ),
+ 923 |                         "deletion_changed_ratios": json.dumps(
+ 924 |                             deletion_changed_ratios.tolist()
+ 925 |                         ),
+ 926 |                         "insertion_ratios": json.dumps(
+ 927 |                             insertion_ratios.tolist()
+ 928 |                         ),
+ 929 |                         "deletion_scores": json.dumps(
+ 930 |                             deletion_scores.tolist()
+ 931 |                         ),
+ 932 |                         "insertion_scores": json.dumps(
+ 933 |                             insertion_scores.tolist()
+ 934 |                         ),
+ 935 |                         "deletion_ood": json.dumps(
+ 936 |                             {k: v.tolist() for k, v in curves["deletion_ood"].items()}
+ 937 |                             if "deletion_ood" in curves
+ 938 |                             else {}
+ 939 |                         ),
+ 940 |                         **metrics,
+ 941 |                     }
  942 | 
- 943 |             expected_rows = (
- 944 |                 len(xai_methods) * len(strategies)
- 945 |             )
- 946 | 
- 947 |             if len(image_results) != expected_rows:
- 948 |                 raise RuntimeError(
- 949 |                     f"Incomplete image result for {image_key}: "
- 950 |                     f"generated {len(image_results)} rows, "
- 951 |                     f"expected {expected_rows}."
- 952 |                 )
- 953 | 
- 954 |             # Critical checkpoint order:
- 955 |             #
- 956 |             # 1. Save every result for the current image.
- 957 |             # 2. Only then mark the image as completed.
- 958 |             #
- 959 |             # If Colab crashes before step 1 completes, the image will
- 960 |             # be recomputed after resume instead of being lost.
- 961 |             append_results_csv(
- 962 |                 image_results,
- 963 |                 results_path,
- 964 |             )
- 965 | 
- 966 |             update_checkpoint(
- 967 |                 run_dir,
- 968 |                 [image_key],
- 969 |             )
- 970 | 
- 971 |             completed.add(image_key)
- 972 |             successful_images += 1
- 973 | 
- 974 |             progress.set_postfix(
- 975 |                 completed=successful_images,
- 976 |                 skipped=skipped_images,
- 977 |                 failed=failed_images,
- 978 |             )
- 979 | 
- 980 |         except Exception as exc:
- 981 |             failed_images += 1
+ 943 |                     image_results.append(result_row)
+ 944 | 
+ 945 |             expected_rows = (
+ 946 |                 len(xai_methods) * len(strategies)
+ 947 |             )
+ 948 | 
+ 949 |             if len(image_results) != expected_rows:
+ 950 |                 raise RuntimeError(
+ 951 |                     f"Incomplete image result for {image_key}: "
+ 952 |                     f"generated {len(image_results)} rows, "
+ 953 |                     f"expected {expected_rows}."
+ 954 |                 )
+ 955 | 
+ 956 |             # Critical checkpoint order:
+ 957 |             #
+ 958 |             # 1. Save every result for the current image.
+ 959 |             # 2. Only then mark the image as completed.
+ 960 |             #
+ 961 |             # If Colab crashes before step 1 completes, the image will
+ 962 |             # be recomputed after resume instead of being lost.
+ 963 |             append_results_csv(
+ 964 |                 image_results,
+ 965 |                 results_path,
+ 966 |             )
+ 967 | 
+ 968 |             update_checkpoint(
+ 969 |                 run_dir,
+ 970 |                 [image_key],
+ 971 |             )
+ 972 | 
+ 973 |             completed.add(image_key)
+ 974 |             successful_images += 1
+ 975 |             tracker.success()
+ 976 | 
+ 977 |             progress.set_postfix(
+ 978 |                 completed=successful_images,
+ 979 |                 skipped=skipped_images,
+ 980 |                 failed=failed_images,
+ 981 |             )
  982 | 
- 983 |             logger.exception(
- 984 |                 f"Failed image: img_idx={img_idx}, "
- 985 |                 f"path={img_path}, error={exc}"
- 986 |             )
- 987 | 
- 988 |             failure_row = {
- 989 |                 "img_idx": img_idx,
- 990 |                 "img_path": image_key,
- 991 |                 "source_path": img_path,
- 992 |                 "class_name": class_name,
- 993 |                 "imagenet_cls": imagenet_cls,
- 994 |                 "error_type": type(exc).__name__,
- 995 |                 "error": str(exc),
- 996 |             }
- 997 | 
- 998 |             append_results_csv(
- 999 |                 [failure_row],
-1000 |                 failures_path,
-1001 |             )
-1002 | 
-1003 |             # Do not update completed_images.csv here.
-1004 |             # Failed images must be retried after resume.
+ 983 |         except Exception as exc:
+ 984 |             failed_images += 1
+ 985 | 
+ 986 |             logger.exception(
+ 987 |                 f"Failed image: img_idx={img_idx}, "
+ 988 |                 f"path={img_path}, error={exc}"
+ 989 |             )
+ 990 | 
+ 991 |             failure_row = {
+ 992 |                 "img_idx": img_idx,
+ 993 |                 "img_path": image_key,
+ 994 |                 "source_path": img_path,
+ 995 |                 "class_name": class_name,
+ 996 |                 "imagenet_cls": imagenet_cls,
+ 997 |                 "error_type": type(exc).__name__,
+ 998 |                 "error": str(exc),
+ 999 |             }
+1000 | 
+1001 |             append_results_csv(
+1002 |                 [failure_row],
+1003 |                 failures_path,
+1004 |             )
 1005 | 
-1006 |         finally:
-1007 |             if torch.cuda.is_available():
-1008 |                 torch.cuda.empty_cache()
+1006 |             # Do not update completed_images.csv here.
+1007 |             # Failed images must be retried after resume.
+1008 |             tracker.failure()
 1009 | 
-1010 |     logger.info(
-1011 |         f"Done -> {results_path}"
-1012 |     )
+1010 |         finally:
+1011 |             if torch.cuda.is_available():
+1012 |                 torch.cuda.empty_cache()
 1013 | 
-1014 |     logger.info(
-1015 |         f"Successful images: {successful_images} | "
-1016 |         f"Skipped images: {skipped_images} | "
-1017 |         f"Failed images: {failed_images}"
+1014 |     tracker.finalize()
+1015 | 
+1016 |     logger.info(
+1017 |         f"Done -> {results_path}"
 1018 |     )
 1019 | 
-1020 |     if failed_images:
-1021 |         logger.warning(
-1022 |             f"{failed_images} image(s) failed and were not "
-1023 |             f"marked as completed. See: {failures_path}"
-1024 |         )
+1020 |     logger.info(
+1021 |         f"Successful images: {successful_images} | "
+1022 |         f"Skipped images: {skipped_images} | "
+1023 |         f"Failed images: {failed_images}"
+1024 |     )
 1025 | 
-1026 |     return run_dir
-1027 | 
-1028 | 
-1029 | def main() -> None:
-1030 |     parser = argparse.ArgumentParser(
-1031 |         description=(
-1032 |             "Run the main XAI insertion/deletion experiment."
-1033 |         )
-1034 |     )
-1035 | 
-1036 |     parser.add_argument(
-1037 |         "--config",
-1038 |         default="configs/main_experiment.yaml",
-1039 |         help="Path to the experiment YAML configuration.",
+1026 |     if failed_images:
+1027 |         logger.warning(
+1028 |             f"{failed_images} image(s) failed and were not "
+1029 |             f"marked as completed. See: {failures_path}"
+1030 |         )
+1031 | 
+1032 |     return run_dir
+1033 | 
+1034 | 
+1035 | def main() -> None:
+1036 |     parser = argparse.ArgumentParser(
+1037 |         description=(
+1038 |             "Run the main XAI insertion/deletion experiment."
+1039 |         )
 1040 |     )
 1041 | 
 1042 |     parser.add_argument(
-1043 |         "--data",
-1044 |         default=os.environ.get(
-1045 |             "XAI_DATA_ROOT",
-1046 |             "data/external/imagenette2-160",
-1047 |         ),
-1048 |         help="Imagenette dataset root.",
-1049 |     )
-1050 | 
-1051 |     parser.add_argument(
-1052 |         "--output",
-1053 |         default=os.environ.get(
-1054 |             "XAI_OUTPUT_ROOT",
-1055 |             "results",
-1056 |         ),
-1057 |         help="Root directory for experiment results.",
-1058 |     )
-1059 | 
-1060 |     parser.add_argument(
-1061 |         "--resume",
-1062 |         default=None,
-1063 |         help=(
-1064 |             "Path to an existing run directory. "
-1065 |             "Completed images will be skipped."
-1066 |         ),
-1067 |     )
-1068 | 
-1069 |     args = parser.parse_args()
-1070 | 
-1071 |     cfg = load_config(args.config)
-1072 | 
-1073 |     run(
-1074 |         cfg=cfg,
-1075 |         data_root=args.data,
-1076 |         output_root=args.output,
-1077 |         resume_dir=args.resume,
-1078 |     )
-1079 | 
-1080 | if __name__ == "__main__":
-1081 |     main()
+1043 |         "--config",
+1044 |         default="configs/main_experiment.yaml",
+1045 |         help="Path to the experiment YAML configuration.",
+1046 |     )
+1047 | 
+1048 |     parser.add_argument(
+1049 |         "--data",
+1050 |         default=os.environ.get(
+1051 |             "XAI_DATA_ROOT",
+1052 |             "data/external/imagenette2-160",
+1053 |         ),
+1054 |         help="Imagenette dataset root.",
+1055 |     )
+1056 | 
+1057 |     parser.add_argument(
+1058 |         "--output",
+1059 |         default=os.environ.get(
+1060 |             "XAI_OUTPUT_ROOT",
+1061 |             "results",
+1062 |         ),
+1063 |         help="Root directory for experiment results.",
+1064 |     )
+1065 | 
+1066 |     parser.add_argument(
+1067 |         "--resume",
+1068 |         default=None,
+1069 |         help=(
+1070 |             "Path to an existing run directory. "
+1071 |             "Completed images will be skipped."
+1072 |         ),
+1073 |     )
+1074 | 
+1075 |     args = parser.parse_args()
+1076 | 
+1077 |     cfg = load_config(args.config)
+1078 | 
+1079 |     run(
+1080 |         cfg=cfg,
+1081 |         data_root=args.data,
+1082 |         output_root=args.output,
+1083 |         resume_dir=args.resume,
+1084 |     )
+1085 | 
+1086 | if __name__ == "__main__":
+1087 |     main()
 
 ================================================================================
 PLIK: experiments/run_pilot.py
@@ -1634,7 +1642,7 @@ PLIK: experiments/run_pilot.py
  46 |     elif strategy == "morph_lama":
  47 |         return lambda img, mask: morph_lama.perturb(
  48 |             img, mask, lama_model,
- 49 |             context_kernel=morph_cfg.get("closing_kernel", 9),
+ 49 |             context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
  50 |             pre_blur=morph_cfg.get("pre_blur", True),
  51 |         )
  52 |     else:
@@ -1687,107 +1695,109 @@ PLIK: experiments/run_pilot.py
  99 | 
 100 |     strategies = cfg["perturbation"]["strategies"]
 101 |     n_steps = cfg["evaluation"]["steps"]
-102 |     results_path = os.path.join(run_dir, "results.csv")
-103 |     completed = load_completed_from_results(results_path, strategies) | load_completed_paths(run_dir)
-104 |     remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
-105 |     logger.info(f"Images remaining: {remaining}")
-106 |     logger.info(f"Completed images found in results.csv: {len(completed)}")
-107 | 
-108 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
-109 |         img_basename = os.path.basename(img_path)
-110 |         if img_basename in completed:
-111 |             continue
-112 | 
-113 |         try:
-114 |             image_results = []
-115 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-116 |             with torch.no_grad():
-117 |                 logits = model(tensor_i)
-118 |                 probs = torch.softmax(logits, dim=1)
-119 |                 pred_cls = int(logits.argmax(dim=1).item())
-120 |                 orig_conf = float(probs[0, imagenet_cls].item())
-121 | 
-122 |             is_correct = pred_cls == imagenet_cls
-123 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
-124 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
-125 | 
-126 |             if correct_only and not is_correct:
-127 |                 logger.warning(
-128 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
-129 |                 )
-130 |                 update_checkpoint(run_dir, [img_basename])
-131 |                 completed.add(img_basename)
-132 |                 continue
-133 | 
-134 |             if orig_conf < min_confidence:
-135 |                 logger.warning(
-136 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
-137 |                 )
-138 |                 update_checkpoint(run_dir, [img_basename])
-139 |                 completed.add(img_basename)
-140 |                 continue
-141 | 
-142 |             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
+102 |     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+103 |     primary_axis = "mask" if use_effective_ratio else "nominal"
+104 |     results_path = os.path.join(run_dir, "results.csv")
+105 |     completed = load_completed_from_results(results_path, strategies) | load_completed_paths(run_dir)
+106 |     remaining = sum(os.path.basename(path) not in completed for path, _, _ in dataset)
+107 |     logger.info(f"Images remaining: {remaining}")
+108 |     logger.info(f"Completed images found in results.csv: {len(completed)}")
+109 | 
+110 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
+111 |         img_basename = os.path.basename(img_path)
+112 |         if img_basename in completed:
+113 |             continue
+114 | 
+115 |         try:
+116 |             image_results = []
+117 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+118 |             with torch.no_grad():
+119 |                 logits = model(tensor_i)
+120 |                 probs = torch.softmax(logits, dim=1)
+121 |                 pred_cls = int(logits.argmax(dim=1).item())
+122 |                 orig_conf = float(probs[0, imagenet_cls].item())
+123 | 
+124 |             is_correct = pred_cls == imagenet_cls
+125 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+126 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+127 | 
+128 |             if correct_only and not is_correct:
+129 |                 logger.warning(
+130 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+131 |                 )
+132 |                 update_checkpoint(run_dir, [img_basename])
+133 |                 completed.add(img_basename)
+134 |                 continue
+135 | 
+136 |             if orig_conf < min_confidence:
+137 |                 logger.warning(
+138 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+139 |                 )
+140 |                 update_checkpoint(run_dir, [img_basename])
+141 |                 completed.add(img_basename)
+142 |                 continue
 143 | 
-144 |             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+144 |             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
 145 | 
-146 |             for strat in strategies:
-147 |                 perturb_fn = get_perturb_fn(strat, lama_model, cfg)
-148 | 
-149 |                 metrics, _ = evaluate_image(
-150 |                     image=rgb_i,
-151 |                     saliency=sal_i,
-152 |                     perturb_fn=perturb_fn,
-153 |                     mask_fn=make_mask_fn(strat, cfg.get("morph_lama", {}), area_matched=True),
-154 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-155 |                     class_idx=imagenet_cls,
-156 |                     n_steps=n_steps,
-157 |                     insertion_background=bg,
-158 |                     axis="mask",
-159 |                 )
-160 |                 image_results.append({
-161 |                     "img_idx": img_idx,
-162 |                     "img_path": img_basename,
-163 |                     "class_name": class_name,
-164 |                     "imagenet_cls": imagenet_cls,
-165 |                     "pred_cls": pred_cls,
-166 |                     "correct": int(pred_cls == imagenet_cls),
-167 |                     "orig_conf": orig_conf,
-168 |                     "xai_method": "gradcam",
-169 |                     "fill_strategy": strat,
-170 |                     **metrics,
-171 |                 })
-172 | 
-173 |             if len(image_results) != len(strategies):
-174 |                 raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{len(strategies)}")
-175 |             upsert_results_csv(image_results, results_path, ["img_path", "xai_method", "fill_strategy"])
-176 |             update_checkpoint(run_dir, [img_basename])
-177 |             completed.add(img_basename)
-178 | 
-179 |         except Exception:
-180 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
-181 |             # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
-182 | 
-183 |         if torch.cuda.is_available():
-184 |             torch.cuda.empty_cache()
-185 | 
-186 |     logger.info(f"Done -> {results_path}")
+146 |             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+147 | 
+148 |             for strat in strategies:
+149 |                 perturb_fn = get_perturb_fn(strat, lama_model, cfg)
+150 | 
+151 |                 metrics, _ = evaluate_image(
+152 |                     image=rgb_i,
+153 |                     saliency=sal_i,
+154 |                     perturb_fn=perturb_fn,
+155 |                     mask_fn=make_mask_fn(strat, cfg.get("morph_lama", {}), area_matched=True),
+156 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+157 |                     class_idx=imagenet_cls,
+158 |                     n_steps=n_steps,
+159 |                     insertion_background=bg,
+160 |                     axis=primary_axis,
+161 |                 )
+162 |                 image_results.append({
+163 |                     "img_idx": img_idx,
+164 |                     "img_path": img_basename,
+165 |                     "class_name": class_name,
+166 |                     "imagenet_cls": imagenet_cls,
+167 |                     "pred_cls": pred_cls,
+168 |                     "correct": int(pred_cls == imagenet_cls),
+169 |                     "orig_conf": orig_conf,
+170 |                     "xai_method": "gradcam",
+171 |                     "fill_strategy": strat,
+172 |                     **metrics,
+173 |                 })
+174 | 
+175 |             if len(image_results) != len(strategies):
+176 |                 raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{len(strategies)}")
+177 |             upsert_results_csv(image_results, results_path, ["img_path", "xai_method", "fill_strategy"])
+178 |             update_checkpoint(run_dir, [img_basename])
+179 |             completed.add(img_basename)
+180 | 
+181 |         except Exception:
+182 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+183 |             # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
+184 | 
+185 |         if torch.cuda.is_available():
+186 |             torch.cuda.empty_cache()
 187 | 
-188 |     return results_path
+188 |     logger.info(f"Done -> {results_path}")
 189 | 
-190 | 
-191 | def main():
-192 |     parser = argparse.ArgumentParser()
-193 |     parser.add_argument("--config", default="configs/pilot.yaml")
-194 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
-195 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
-196 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
-197 |     args = parser.parse_args()
-198 |     run(load_config(args.config), args.data, args.output, args.resume)
-199 | 
-200 | 
-201 | if __name__ == "__main__":
-202 |     main()
+190 |     return results_path
+191 | 
+192 | 
+193 | def main():
+194 |     parser = argparse.ArgumentParser()
+195 |     parser.add_argument("--config", default="configs/pilot.yaml")
+196 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+197 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
+198 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
+199 |     args = parser.parse_args()
+200 |     run(load_config(args.config), args.data, args.output, args.resume)
+201 | 
+202 | 
+203 | if __name__ == "__main__":
+204 |     main()
 
 ================================================================================
 PLIK: experiments/run_sanity.py
@@ -1890,114 +1900,116 @@ PLIK: experiments/run_sanity.py
  96 |     strategies = cfg["perturbation"]["strategies"]
  97 |     xai_methods = cfg["xai"]["methods"]
  98 |     n_steps = cfg["evaluation"]["steps"]
- 99 |     morph_cfg = cfg.get("morph_lama", {})
-100 |     steps_grid = np.linspace(0.0, 1.0, n_steps)
-101 |     seed = cfg["experiment"]["seed"]
-102 |     results_path = os.path.join(run_dir, "results.csv")
-103 | 
-104 |     def perturb_dispatch(strategy, img, mask):
-105 |         if strategy == "zeros":
-106 |             return zeros.perturb(img, mask)
-107 |         elif strategy == "blur":
-108 |             return blur.perturb(img, mask)
-109 |         elif strategy == "raw_lama":
-110 |             return lama.perturb(img, mask, lama_model)
-111 |         elif strategy == "morph_lama":
-112 |             return morph_lama.perturb(img, mask, lama_model,
-113 |                 context_kernel=morph_cfg.get("closing_kernel", 9),
-114 |                 pre_blur=morph_cfg.get("pre_blur", True))
-115 | 
-116 |     def mask_dispatch(strategy, sal, ratio):
-117 |         if strategy == "morph_lama":
-118 |             return mask_utils.prepare_morph_mask(sal, ratio,
-119 |                 closing_kernel=morph_cfg.get("closing_kernel", 9),
-120 |                 dilation_kernel=morph_cfg.get("dilation_kernel", 11))
-121 |         return mask_utils.create_top_ratio_mask(sal, ratio)
-122 | 
-123 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset)):
-124 |         img_basename = os.path.basename(img_path)
-125 |         if img_basename in completed:
-126 |             continue
-127 |         try:
-128 |             image_results = []
-129 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-130 |             with torch.no_grad():
-131 |                 logits = model(tensor_i)
-132 |                 probs = torch.softmax(logits, dim=1)
-133 |                 pred_cls = int(logits.argmax(dim=1).item())
-134 |                 orig_conf = float(probs[0, imagenet_cls].item())
-135 | 
-136 |             is_correct = pred_cls == imagenet_cls
-137 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
-138 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
-139 | 
-140 |             if correct_only and not is_correct:
-141 |                 logger.warning(
-142 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
-143 |                 )
-144 |                 update_checkpoint(run_dir, [img_basename])
-145 |                 completed.add(img_basename)
-146 |                 continue
-147 | 
-148 |             if orig_conf < min_confidence:
-149 |                 logger.warning(
-150 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
-151 |                 )
-152 |                 update_checkpoint(run_dir, [img_basename])
-153 |                 completed.add(img_basename)
-154 |                 continue
-155 | 
-156 |             for xai_name in xai_methods:
-157 |                 sal_fn = XAI_REGISTRY[xai_name]
-158 |                 if xai_name == "random_cam":
-159 |                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers, seed=seed, sample_id=img_idx)
-160 |                 else:
-161 |                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers,)
-162 | 
-163 |                 bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, np.uint8))   # raz na obraz i metodę XAI
+ 99 |     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+100 |     primary_axis = "mask" if use_effective_ratio else "nominal"
+101 |     morph_cfg = cfg.get("morph_lama", {})
+102 |     steps_grid = np.linspace(0.0, 1.0, n_steps)
+103 |     seed = cfg["experiment"]["seed"]
+104 |     results_path = os.path.join(run_dir, "results.csv")
+105 | 
+106 |     def perturb_dispatch(strategy, img, mask):
+107 |         if strategy == "zeros":
+108 |             return zeros.perturb(img, mask)
+109 |         elif strategy == "blur":
+110 |             return blur.perturb(img, mask)
+111 |         elif strategy == "raw_lama":
+112 |             return lama.perturb(img, mask, lama_model)
+113 |         elif strategy == "morph_lama":
+114 |             return morph_lama.perturb(img, mask, lama_model,
+115 |                 context_kernel=morph_cfg.get("context_kernel", morph_cfg.get("closing_kernel", 9)),
+116 |                 pre_blur=morph_cfg.get("pre_blur", True))
+117 | 
+118 |     def mask_dispatch(strategy, sal, ratio):
+119 |         if strategy == "morph_lama":
+120 |             return mask_utils.prepare_morph_mask(sal, ratio,
+121 |                 closing_kernel=morph_cfg.get("closing_kernel", 9),
+122 |                 dilation_kernel=morph_cfg.get("dilation_kernel", 11))
+123 |         return mask_utils.create_top_ratio_mask(sal, ratio)
+124 | 
+125 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset)):
+126 |         img_basename = os.path.basename(img_path)
+127 |         if img_basename in completed:
+128 |             continue
+129 |         try:
+130 |             image_results = []
+131 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+132 |             with torch.no_grad():
+133 |                 logits = model(tensor_i)
+134 |                 probs = torch.softmax(logits, dim=1)
+135 |                 pred_cls = int(logits.argmax(dim=1).item())
+136 |                 orig_conf = float(probs[0, imagenet_cls].item())
+137 | 
+138 |             is_correct = pred_cls == imagenet_cls
+139 |             correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+140 |             min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+141 | 
+142 |             if correct_only and not is_correct:
+143 |                 logger.warning(
+144 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+145 |                 )
+146 |                 update_checkpoint(run_dir, [img_basename])
+147 |                 completed.add(img_basename)
+148 |                 continue
+149 | 
+150 |             if orig_conf < min_confidence:
+151 |                 logger.warning(
+152 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+153 |                 )
+154 |                 update_checkpoint(run_dir, [img_basename])
+155 |                 completed.add(img_basename)
+156 |                 continue
+157 | 
+158 |             for xai_name in xai_methods:
+159 |                 sal_fn = XAI_REGISTRY[xai_name]
+160 |                 if xai_name == "random_cam":
+161 |                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers, seed=seed, sample_id=img_idx)
+162 |                 else:
+163 |                     sal_i = sal_fn(model, tensor_i, imagenet_cls, target_layers,)
 164 | 
-165 |                 for strat in strategies:
-166 |                     metrics, _ = evaluate_image(
-167 |                         image=rgb_i, saliency=sal_i,
-168 |                         perturb_fn=lambda im, m, s=strat: perturb_dispatch(s, im, m),
-169 |                         mask_fn=make_mask_fn(strat, morph_cfg, area_matched=True),
-170 |                         get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-171 |                         class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, axis="mask")
-172 |                     image_results.append({
-173 |                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
-174 |                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,
-175 |                         "xai_method": xai_name, "fill_strategy": strat,
-176 |                         **metrics,
-177 |                     })
-178 | 
-179 |             expected_rows = len(xai_methods) * len(strategies)
-180 |             if len(image_results) != expected_rows:
-181 |                 raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{expected_rows}")
-182 |             append_results_csv(image_results, results_path)
-183 |             update_checkpoint(run_dir, [img_basename])
-184 |             completed.add(img_basename)
-185 | 
-186 |         except Exception:
-187 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
-188 |         if torch.cuda.is_available():
-189 |             torch.cuda.empty_cache()
-190 | 
-191 |     logger.info(f"Done -> {results_path}")
-192 |     return results_path
-193 | 
-194 | 
-195 | def main():
-196 |     parser = argparse.ArgumentParser()
-197 |     parser.add_argument("--config", default="configs/sanity.yaml")
-198 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
-199 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
-200 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
-201 |     args = parser.parse_args()
-202 |     run(load_config(args.config), args.data, args.output, args.resume)
-203 | 
-204 | 
-205 | if __name__ == "__main__":
-206 |     main()
+165 |                 bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, np.uint8))   # raz na obraz i metodę XAI
+166 | 
+167 |                 for strat in strategies:
+168 |                     metrics, _ = evaluate_image(
+169 |                         image=rgb_i, saliency=sal_i,
+170 |                         perturb_fn=lambda im, m, s=strat: perturb_dispatch(s, im, m),
+171 |                         mask_fn=make_mask_fn(strat, morph_cfg, area_matched=True),
+172 |                         get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+173 |                         class_idx=imagenet_cls, n_steps=n_steps, insertion_background=bg, axis=primary_axis)
+174 |                     image_results.append({
+175 |                         "img_idx": img_idx, "img_path": img_basename, "class_name": class_name,
+176 |                         "imagenet_cls": imagenet_cls, "orig_conf": orig_conf,
+177 |                         "xai_method": xai_name, "fill_strategy": strat,
+178 |                         **metrics,
+179 |                     })
+180 | 
+181 |             expected_rows = len(xai_methods) * len(strategies)
+182 |             if len(image_results) != expected_rows:
+183 |                 raise RuntimeError(f"Incomplete results for {img_basename}: {len(image_results)}/{expected_rows}")
+184 |             append_results_csv(image_results, results_path)
+185 |             update_checkpoint(run_dir, [img_basename])
+186 |             completed.add(img_basename)
+187 | 
+188 |         except Exception:
+189 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+190 |         if torch.cuda.is_available():
+191 |             torch.cuda.empty_cache()
+192 | 
+193 |     logger.info(f"Done -> {results_path}")
+194 |     return results_path
+195 | 
+196 | 
+197 | def main():
+198 |     parser = argparse.ArgumentParser()
+199 |     parser.add_argument("--config", default="configs/sanity.yaml")
+200 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+201 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
+202 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
+203 |     args = parser.parse_args()
+204 |     run(load_config(args.config), args.data, args.output, args.resume)
+205 | 
+206 | 
+207 | if __name__ == "__main__":
+208 |     main()
 
 ================================================================================
 PLIK: experiments/run_sensitivity.py
@@ -2010,202 +2022,188 @@ PLIK: experiments/run_sensitivity.py
   6 |     XAI_DATA_ROOT=/drive/datasets/imagenette2-160 XAI_OUTPUT_ROOT=/drive/results python experiments/run_sensitivity.py
   7 | """
   8 | import argparse
-  9 | import csv
- 10 | import os
- 11 | import sys
- 12 | from pathlib import Path
- 13 | from itertools import product
- 14 | 
- 15 | sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
- 16 | 
- 17 | import numpy as np
- 18 | import torch
- 19 | from tqdm import tqdm
- 20 | 
- 21 | from src.xai_eval.utils.config import load_config, save_config
- 22 | from src.xai_eval.utils.seeds import set_all_seeds
- 23 | from src.xai_eval.utils.io import make_run_dir, append_results_csv
- 24 | from src.xai_eval.utils.logging import setup_logger
- 25 | from src.xai_eval.models import load_model, get_preprocess, get_confidence, get_confidence_batch
- 26 | from src.xai_eval.preprocessing import load_image
- 27 | from src.xai_eval.datasets import build_imagenette_dataset
- 28 | from src.xai_eval.xai import gradcam
- 29 | from src.xai_eval.perturbation import masks as mask_utils
+  9 | import os
+ 10 | import sys
+ 11 | from pathlib import Path
+ 12 | from itertools import product
+ 13 | 
+ 14 | sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+ 15 | 
+ 16 | import numpy as np
+ 17 | import torch
+ 18 | from tqdm import tqdm
+ 19 | 
+ 20 | from src.xai_eval.utils.config import load_config, save_config
+ 21 | from src.xai_eval.utils.seeds import set_all_seeds
+ 22 | from src.xai_eval.utils.io import (
+ 23 |     make_run_dir, append_results_csv, load_completed_paths, update_checkpoint,
+ 24 | )
+ 25 | from src.xai_eval.utils.logging import setup_logger
+ 26 | from src.xai_eval.models import load_model, get_preprocess, get_confidence_batch
+ 27 | from src.xai_eval.preprocessing import load_image
+ 28 | from src.xai_eval.datasets import build_imagenette_dataset
+ 29 | from src.xai_eval.xai import gradcam
  30 | from src.xai_eval.perturbation import blur, morph_lama
- 31 | from src.xai_eval.evaluation.metrics import compute_all_metrics
- 32 | from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
- 33 | from src.xai_eval.utils.lama import load_lama
+ 31 | from src.xai_eval.evaluation.pipeline import evaluate_image, make_mask_fn
+ 32 | from src.xai_eval.utils.lama import load_lama
+ 33 | 
  34 | 
- 35 | 
- 36 | def load_completed_combos(run_dir: str) -> set:
- 37 |     checkpoint = Path(run_dir) / "completed_combos.csv"
- 38 |     if not checkpoint.exists():
- 39 |         return set()
- 40 |     with open(checkpoint, newline="") as f:
- 41 |         reader = csv.DictReader(f)
- 42 |         return {row["key"] for row in reader}
- 43 | 
- 44 | 
- 45 | def update_combo_checkpoint(run_dir: str, keys: list) -> None:
- 46 |     if not keys:
- 47 |         return
- 48 |     checkpoint = Path(run_dir) / "completed_combos.csv"
- 49 |     file_exists = checkpoint.exists()
- 50 |     with open(checkpoint, "a", newline="") as f:
- 51 |         writer = csv.DictWriter(f, fieldnames=["key"])
- 52 |         if not file_exists:
- 53 |             writer.writeheader()
- 54 |         for k in keys:
- 55 |             writer.writerow({"key": k})
- 56 | 
- 57 | 
- 58 | def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str = None):
- 59 |     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
- 60 |     set_all_seeds(cfg["experiment"]["seed"])
+ 35 | def run(cfg: dict, data_root: str, output_root: str = "results", resume_dir: str = None):
+ 36 |     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+ 37 |     set_all_seeds(cfg["experiment"]["seed"])
+ 38 | 
+ 39 |     if resume_dir:
+ 40 |         run_dir = os.path.abspath(resume_dir)
+ 41 |         if not Path(run_dir).is_dir():
+ 42 |             raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
+ 43 |         saved_config = Path(run_dir) / "config.yaml"
+ 44 |         if not saved_config.is_file():
+ 45 |             raise FileNotFoundError(f"Resume configuration not found: {saved_config}")
+ 46 |         if load_config(str(saved_config)) != cfg:
+ 47 |             raise ValueError("Resume configuration differs from the original experiment")
+ 48 |     else:
+ 49 |         run_dir = make_run_dir(os.path.join(output_root, "sensitivity"), cfg["experiment"]["name"])
+ 50 | 
+ 51 |     logger = setup_logger("sensitivity", os.path.join(run_dir, "run.log"))
+ 52 |     if not resume_dir:
+ 53 |         save_config(cfg, os.path.join(run_dir, "config.yaml"))
+ 54 | 
+ 55 |     completed = load_completed_paths(run_dir)
+ 56 |     if completed:
+ 57 |         logger.info(f"Resuming: {len(completed)} images already completed")
+ 58 | 
+ 59 |     model, target_layers = load_model(cfg["model"]["architecture"], device)
+ 60 |     preprocess = get_preprocess()
  61 | 
- 62 |     if resume_dir:
- 63 |         run_dir = os.path.abspath(resume_dir)
- 64 |         if not Path(run_dir).is_dir():
- 65 |             raise FileNotFoundError(f"Resume directory does not exist: {run_dir}")
- 66 |         saved_config = Path(run_dir) / "config.yaml"
- 67 |         if not saved_config.is_file():
- 68 |             raise FileNotFoundError(f"Resume configuration not found: {saved_config}")
- 69 |         if load_config(str(saved_config)) != cfg:
- 70 |             raise ValueError("Resume configuration differs from the original experiment")
- 71 |     else:
- 72 |         run_dir = make_run_dir(os.path.join(output_root, "sensitivity"), cfg["experiment"]["name"])
- 73 | 
- 74 |     logger = setup_logger("sensitivity", os.path.join(run_dir, "run.log"))
- 75 |     if not resume_dir:
- 76 |         save_config(cfg, os.path.join(run_dir, "config.yaml"))
- 77 | 
- 78 |     completed = load_completed_combos(run_dir)
- 79 |     if completed:
- 80 |         logger.info(f"Resuming: {len(completed)} combos already completed")
- 81 | 
- 82 |     model, target_layers = load_model(cfg["model"]["architecture"], device)
- 83 |     preprocess = get_preprocess()
- 84 | 
- 85 |     try:
- 86 |         lama_model = load_lama(device=device)
- 87 |         logger.info("LaMa loaded successfully")
- 88 |     except Exception as e:
- 89 |         raise RuntimeError("LaMa initialization failed. Sensitivity experiment aborted.") from e
- 90 | 
- 91 |     dataset = build_imagenette_dataset(data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"])
- 92 |     sens = cfg["sensitivity"]
- 93 |     morph_cfg = cfg.get("morph_lama", {})
- 94 |     closing_kernel = morph_cfg.get("closing_kernel", 9)
- 95 |     use_pre_blur = morph_cfg.get("pre_blur", True)
- 96 |     results_path = os.path.join(run_dir, "results.csv")
- 97 |     total_rows = 0
- 98 |     skipped_basenames: set[str] = set()
- 99 |     correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
-100 |     min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
-101 | 
-102 |     combos = list(product(
-103 |         sens["dilation_kernels"],
-104 |         sens["evaluation_steps"],
-105 |         sens["seeds"],
-106 |     ))
-107 |     logger.info(f"Sensitivity grid: {len(combos)} combinations × {len(dataset)} images")
-108 | 
-109 |     for dil_k, n_steps, seed in combos:
-110 |         set_all_seeds(seed)
-111 | 
-112 |         for img_idx, (img_path, imagenet_cls, class_name) in enumerate(
-113 |             tqdm(dataset, desc=f"k={dil_k} steps={n_steps} seed={seed}", leave=False)
-114 |         ):
-115 |             img_basename = os.path.basename(img_path)
-116 |             combo_key = f"{dil_k}_{n_steps}_{seed}_{img_basename}"
-117 |             if combo_key in completed:
-118 |                 continue
-119 |             if img_basename in skipped_basenames:
-120 |                 update_combo_checkpoint(run_dir, [combo_key])
-121 |                 completed.add(combo_key)
-122 |                 continue
-123 | 
-124 |             try:
-125 |                 _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
-126 |                 with torch.no_grad():
-127 |                     logits = model(tensor_i)
-128 |                     probs = torch.softmax(logits, dim=1)
-129 |                     pred_cls = int(logits.argmax(dim=1).item())
-130 |                     orig_conf = float(probs[0, imagenet_cls].item())
-131 | 
-132 |                 is_correct = pred_cls == imagenet_cls
-133 | 
-134 |                 if correct_only and not is_correct:
-135 |                     logger.warning(
-136 |                         f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
-137 |                     )
-138 |                     skipped_basenames.add(img_basename)
-139 |                     update_combo_checkpoint(run_dir, [combo_key])
-140 |                     completed.add(combo_key)
-141 |                     continue
-142 | 
-143 |                 if orig_conf < min_confidence:
-144 |                     logger.warning(
-145 |                         f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
-146 |                     )
-147 |                     skipped_basenames.add(img_basename)
-148 |                     update_combo_checkpoint(run_dir, [combo_key])
-149 |                     completed.add(combo_key)
-150 |                     continue
-151 | 
-152 |                 sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
-153 |                 
-154 |                 bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
-155 | 
-156 |                 metrics, _ = evaluate_image(
-157 |                     image=rgb_i,
-158 |                     saliency=sal_i,
-159 |                     perturb_fn=lambda im, m: morph_lama.perturb(
-160 |                         im, m, lama_model, context_kernel=closing_kernel, pre_blur=use_pre_blur),
-161 |                     mask_fn=make_mask_fn(
-162 |                         "morph_lama",
-163 |                         {"closing_kernel": closing_kernel, "dilation_kernel": dil_k},
-164 |                         area_matched=True),
-165 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
-166 |                     class_idx=imagenet_cls,
-167 |                     n_steps=n_steps,
-168 |                     insertion_background=bg,
-169 |                     axis="mask",
-170 |                 )
-171 |                 row = {
-172 |                     "img_idx": img_idx, "img_path": os.path.basename(img_path),
-173 |                     "class_name": class_name, "orig_conf": orig_conf,
-174 |                     "dilation_kernel": dil_k, "n_steps": n_steps, "seed": seed,
-175 |                     **metrics,
-176 |                 }
-177 |                 append_results_csv([row], results_path)
-178 |                 update_combo_checkpoint(run_dir, [combo_key])
-179 |                 completed.add(combo_key)
-180 |                 total_rows += 1
-181 | 
-182 |             except Exception:
-183 |                 logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
-184 |                 # failure_rows.append({"img_idx": img_idx, "img_path": img_path, "class_name": class_name})
-185 | 
-186 |             if torch.cuda.is_available():
-187 |                 torch.cuda.empty_cache()
+ 62 |     try:
+ 63 |         lama_model = load_lama(device=device)
+ 64 |         logger.info("LaMa loaded successfully")
+ 65 |     except Exception as e:
+ 66 |         raise RuntimeError("LaMa initialization failed. Sensitivity experiment aborted.") from e
+ 67 | 
+ 68 |     dataset = build_imagenette_dataset(
+ 69 |         data_root, cfg["dataset"]["split"], cfg["dataset"]["n_images"], seed=cfg["experiment"]["seed"]
+ 70 |     )
+ 71 |     sens = cfg["sensitivity"]
+ 72 |     morph_cfg = cfg.get("morph_lama", {})
+ 73 |     closing_kernel = morph_cfg.get("closing_kernel", 9)
+ 74 |     context_kernel = morph_cfg.get("context_kernel", closing_kernel)
+ 75 |     use_pre_blur = morph_cfg.get("pre_blur", True)
+ 76 |     use_effective_ratio = bool(cfg["evaluation"].get("use_effective_mask_ratio", True))
+ 77 |     primary_axis = "mask" if use_effective_ratio else "nominal"
+ 78 |     results_path = os.path.join(run_dir, "results.csv")
+ 79 |     total_rows = 0
+ 80 |     correct_only = bool(cfg["dataset"].get("correct_predictions_only", False))
+ 81 |     min_confidence = float(cfg["dataset"].get("min_confidence", 0.0))
+ 82 | 
+ 83 |     combos = list(product(
+ 84 |         sens["dilation_kernels"],
+ 85 |         sens["evaluation_steps"],
+ 86 |         sens["seeds"],
+ 87 |     ))
+ 88 |     to_process = sum(os.path.basename(p) not in completed for p, _, _ in dataset)
+ 89 |     logger.info(
+ 90 |         f"Dataset: {len(dataset)} images | To process: {to_process} | "
+ 91 |         f"Grid: {len(combos)} combinations per image"
+ 92 |     )
+ 93 | 
+ 94 |     for img_idx, (img_path, imagenet_cls, class_name) in enumerate(tqdm(dataset, desc="Images")):
+ 95 |         img_basename = os.path.basename(img_path)
+ 96 |         if img_basename in completed:
+ 97 |             continue
+ 98 | 
+ 99 |         try:
+100 |             image_results = []
+101 |             _, rgb_i, _, tensor_i = load_image(img_path, preprocess=preprocess, device=device)
+102 |             with torch.no_grad():
+103 |                 logits = model(tensor_i)
+104 |                 probs = torch.softmax(logits, dim=1)
+105 |                 pred_cls = int(logits.argmax(dim=1).item())
+106 |                 orig_conf = float(probs[0, imagenet_cls].item())
+107 | 
+108 |             is_correct = pred_cls == imagenet_cls
+109 | 
+110 |             if correct_only and not is_correct:
+111 |                 logger.warning(
+112 |                     f"Skipping {img_basename}: predicted class {pred_cls}, expected {imagenet_cls}."
+113 |                 )
+114 |                 update_checkpoint(run_dir, [img_basename])
+115 |                 completed.add(img_basename)
+116 |                 continue
+117 | 
+118 |             if orig_conf < min_confidence:
+119 |                 logger.warning(
+120 |                     f"Skipping {img_basename}: confidence {orig_conf:.6f} is below {min_confidence:.6f}."
+121 |                 )
+122 |                 update_checkpoint(run_dir, [img_basename])
+123 |                 completed.add(img_basename)
+124 |                 continue
+125 | 
+126 |             sal_i = gradcam.generate_saliency(model, tensor_i, imagenet_cls, target_layers)
+127 |             bg = blur.perturb(rgb_i, np.full(rgb_i.shape[:2], 255, dtype=np.uint8))
+128 | 
+129 |             for dil_k, n_steps, seed in tqdm(combos, desc=img_basename, leave=False):
+130 |                 set_all_seeds(seed)
+131 |                 metrics, _ = evaluate_image(
+132 |                     image=rgb_i,
+133 |                     saliency=sal_i,
+134 |                     perturb_fn=lambda im, m: morph_lama.perturb(
+135 |                         im, m, lama_model, context_kernel=context_kernel, pre_blur=use_pre_blur
+136 |                     ),
+137 |                     mask_fn=make_mask_fn(
+138 |                         "morph_lama",
+139 |                         {"closing_kernel": closing_kernel, "dilation_kernel": dil_k},
+140 |                         area_matched=True,
+141 |                     ),
+142 |                     get_confidence_fn=lambda imgs, c: get_confidence_batch(imgs, c, model, preprocess, device),
+143 |                     class_idx=imagenet_cls,
+144 |                     n_steps=n_steps,
+145 |                     insertion_background=bg,
+146 |                     axis=primary_axis,
+147 |                 )
+148 |                 image_results.append({
+149 |                     "img_idx": img_idx,
+150 |                     "img_path": img_basename,
+151 |                     "class_name": class_name,
+152 |                     "orig_conf": orig_conf,
+153 |                     "dilation_kernel": dil_k,
+154 |                     "n_steps": n_steps,
+155 |                     "seed": seed,
+156 |                     **metrics,
+157 |                 })
+158 | 
+159 |             if len(image_results) != len(combos):
+160 |                 raise RuntimeError(
+161 |                     f"Incomplete sensitivity results for {img_basename}: {len(image_results)}/{len(combos)}"
+162 |                 )
+163 | 
+164 |             append_results_csv(image_results, results_path)
+165 |             update_checkpoint(run_dir, [img_basename])
+166 |             completed.add(img_basename)
+167 |             total_rows += len(image_results)
+168 | 
+169 |         except Exception:
+170 |             logger.exception(f"Failed to process img_idx={img_idx}, path={img_path}")
+171 | 
+172 |         if torch.cuda.is_available():
+173 |             torch.cuda.empty_cache()
+174 | 
+175 |     logger.info(f"Done. {total_rows} new rows -> {results_path}")
+176 |     return results_path
+177 | 
+178 | 
+179 | def main():
+180 |     parser = argparse.ArgumentParser()
+181 |     parser.add_argument("--config", default="configs/sensitivity.yaml")
+182 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
+183 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
+184 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
+185 |     args = parser.parse_args()
+186 |     run(load_config(args.config), args.data, args.output, args.resume)
+187 | 
 188 | 
-189 |     logger.info(f"Done. {total_rows} new rows -> {results_path}")
-190 |     return results_path
-191 | 
-192 | 
-193 | def main():
-194 |     parser = argparse.ArgumentParser()
-195 |     parser.add_argument("--config", default="configs/sensitivity.yaml")
-196 |     parser.add_argument("--data", default=os.environ.get("XAI_DATA_ROOT", "data/external/imagenette2-160"))
-197 |     parser.add_argument("--output", default=os.environ.get("XAI_OUTPUT_ROOT", "results"))
-198 |     parser.add_argument("--resume", default=None, help="Path to existing run_dir to resume")
-199 |     args = parser.parse_args()
-200 |     run(load_config(args.config), args.data, args.output, args.resume)
-201 | 
-202 | 
-203 | if __name__ == "__main__":
-204 |     main()
+189 | if __name__ == "__main__":
+190 |     main()
 
 ================================================================================
 PLIK: notebooks/legacy/.gitkeep
@@ -2492,143 +2490,137 @@ PLIK: src/xai_eval/evaluation/insertion_deletion.py
 PLIK: src/xai_eval/evaluation/metrics.py
 ================================================================================
   1 | from __future__ import annotations
-  2 | import numpy as np
-  3 | 
-  4 | def _validate_curve(scores, ratios, name):
-  5 |     y = np.asarray(scores, dtype=float)
-  6 |     x = np.asarray(ratios, dtype=float)
-  7 |     if y.ndim != 1 or x.ndim != 1 or len(y) != len(x):
-  8 |         raise ValueError(f"{name}: scores and ratios must be 1D arrays of equal length")
-  9 |     if len(y) < 2:
- 10 |         raise ValueError(f"{name}: at least two curve points are required")
- 11 |     if not np.isfinite(y).all() or not np.isfinite(x).all():
- 12 |         raise ValueError(f"{name}: curve contains NaN or infinite values")
- 13 |     if np.any((x < 0.0) | (x > 1.0)):
- 14 |         raise ValueError(f"{name}: ratios must remain within [0, 1]")
- 15 |     if np.any(np.diff(x) < -1e-10):
- 16 |         raise ValueError(f"{name}: ratios must be non-decreasing")
- 17 |     return x, y
- 18 | 
- 19 | def curve_auc(scores, ratios, name: str = "curve", normalize: bool = False) -> float:
- 20 |     """Trapezoidal AUC. With normalize=True the area is divided by the x-span, so curves
- 21 |     covering different spans (e.g. 'changed' axis) are comparable."""
- 22 |     x, y = _validate_curve(scores, ratios, name)
- 23 |     area = float(np.trapezoid(y, x))
- 24 |     if normalize:
- 25 |         span = float(x[-1] - x[0])
- 26 |         if span <= 0:
- 27 |             raise ValueError(f"{name}: zero x-span, cannot normalize")
- 28 |         area /= span
- 29 |     return area
- 30 | 
- 31 | def delta_tv(curve) -> float:
- 32 |     curve = np.asarray(curve, dtype=float)
- 33 |     if curve.ndim != 1 or len(curve) < 2 or not np.isfinite(curve).all():
- 34 |         raise ValueError("Curve must be a finite 1D array with at least two points")
- 35 |     tv = float(np.sum(np.abs(np.diff(curve))))
- 36 |     return max(0.0, tv - abs(float(curve[-1] - curve[0])))
- 37 | 
- 38 | def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None) -> dict:
- 39 |     del_curve = np.asarray(del_curve, dtype=float)
- 40 |     ins_curve = np.asarray(ins_curve, dtype=float)
- 41 |     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
- 42 |     auc_del = curve_auc(del_curve, del_ratios, "deletion")
- 43 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
- 44 |     auc_gap = auc_ins - auc_del
- 45 |     dtv_del, dtv_ins = delta_tv(del_curve), delta_tv(ins_curve)
- 46 |     dtv_total = dtv_del + dtv_ins
- 47 |     return {
- 48 |         "auc_del": auc_del, "auc_ins": auc_ins, "auc_gap": auc_gap,
- 49 |         "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total,
- 50 |     }
- 51 | 
- 52 | def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tolerance: float = 1e-6) -> int:
- 53 |     """Count adjacent equal-budget pairs with different confidence scores."""
- 54 |     scores = np.asarray(scores, dtype=float)
- 55 |     ratios = np.asarray(ratios, dtype=float)
- 56 |     _validate_curve(scores, ratios, "repeated_budget_check")
- 57 |     if not np.isfinite(tolerance) or tolerance < 0:
- 58 |         raise ValueError("tolerance must be finite and non-negative")
- 59 |     repeated = np.abs(np.diff(ratios)) <= 1e-10
- 60 |     different = np.abs(np.diff(scores)) > tolerance
- 61 |     return int(np.sum(repeated & different))
- 62 | 
- 63 | 
- 64 | def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray,
- 65 |                                mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray) -> dict:
- 66 |     """Calculate Deletion AUC variants without invalidating primary metrics when the changed axis is non-monotonic."""
- 67 |     del_curve = np.asarray(del_curve, dtype=float)
- 68 |     ins_curve = np.asarray(ins_curve, dtype=float)
- 69 |     nominal_ratios = np.asarray(nominal_ratios, dtype=float)
- 70 |     mask_ratios = np.asarray(mask_ratios, dtype=float)
- 71 |     changed_ratios = np.asarray(changed_ratios, dtype=float)
- 72 |     ins_ratios = np.asarray(ins_ratios, dtype=float)
+  2 | from .stability import delta_tv
+  3 | import numpy as np
+  4 | 
+  5 | def _validate_curve(scores, ratios, name):
+  6 |     y = np.asarray(scores, dtype=float)
+  7 |     x = np.asarray(ratios, dtype=float)
+  8 |     if y.ndim != 1 or x.ndim != 1 or len(y) != len(x):
+  9 |         raise ValueError(f"{name}: scores and ratios must be 1D arrays of equal length")
+ 10 |     if len(y) < 2:
+ 11 |         raise ValueError(f"{name}: at least two curve points are required")
+ 12 |     if not np.isfinite(y).all() or not np.isfinite(x).all():
+ 13 |         raise ValueError(f"{name}: curve contains NaN or infinite values")
+ 14 |     if np.any((x < 0.0) | (x > 1.0)):
+ 15 |         raise ValueError(f"{name}: ratios must remain within [0, 1]")
+ 16 |     if np.any(np.diff(x) < -1e-10):
+ 17 |         raise ValueError(f"{name}: ratios must be non-decreasing")
+ 18 |     return x, y
+ 19 | 
+ 20 | def curve_auc(scores, ratios, name: str = "curve", normalize: bool = False) -> float:
+ 21 |     """Trapezoidal AUC. With normalize=True the area is divided by the x-span, so curves
+ 22 |     covering different spans (e.g. 'changed' axis) are comparable."""
+ 23 |     x, y = _validate_curve(scores, ratios, name)
+ 24 |     area = float(np.trapezoid(y, x))
+ 25 |     if normalize:
+ 26 |         span = float(x[-1] - x[0])
+ 27 |         if span <= 0:
+ 28 |             raise ValueError(f"{name}: zero x-span, cannot normalize")
+ 29 |         area /= span
+ 30 |     return area
+ 31 | 
+ 32 | def compute_all_metrics(del_curve, ins_curve, del_ratios, ins_ratios=None) -> dict:
+ 33 |     del_curve = np.asarray(del_curve, dtype=float)
+ 34 |     ins_curve = np.asarray(ins_curve, dtype=float)
+ 35 |     ins_ratios = del_ratios if ins_ratios is None else ins_ratios
+ 36 |     auc_del = curve_auc(del_curve, del_ratios, "deletion")
+ 37 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
+ 38 |     auc_gap = auc_ins - auc_del
+ 39 |     dtv_del, dtv_ins = delta_tv(del_curve), delta_tv(ins_curve)
+ 40 |     dtv_total = dtv_del + dtv_ins
+ 41 |     return {
+ 42 |         "auc_del": auc_del, "auc_ins": auc_ins, "auc_gap": auc_gap,
+ 43 |         "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total,
+ 44 |     }
+ 45 | 
+ 46 | def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tolerance: float = 1e-6) -> int:
+ 47 |     """Count adjacent equal-budget pairs with different confidence scores."""
+ 48 |     scores = np.asarray(scores, dtype=float)
+ 49 |     ratios = np.asarray(ratios, dtype=float)
+ 50 |     _validate_curve(scores, ratios, "repeated_budget_check")
+ 51 |     if not np.isfinite(tolerance) or tolerance < 0:
+ 52 |         raise ValueError("tolerance must be finite and non-negative")
+ 53 |     repeated = np.abs(np.diff(ratios)) <= 1e-10
+ 54 |     different = np.abs(np.diff(scores)) > tolerance
+ 55 |     return int(np.sum(repeated & different))
+ 56 | 
+ 57 | 
+ 58 | def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray,
+ 59 |                                mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray) -> dict:
+ 60 |     """Calculate Deletion AUC variants without invalidating primary metrics when the changed axis is non-monotonic."""
+ 61 |     del_curve = np.asarray(del_curve, dtype=float)
+ 62 |     ins_curve = np.asarray(ins_curve, dtype=float)
+ 63 |     nominal_ratios = np.asarray(nominal_ratios, dtype=float)
+ 64 |     mask_ratios = np.asarray(mask_ratios, dtype=float)
+ 65 |     changed_ratios = np.asarray(changed_ratios, dtype=float)
+ 66 |     ins_ratios = np.asarray(ins_ratios, dtype=float)
+ 67 | 
+ 68 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
+ 69 |     dtv_del = delta_tv(del_curve)
+ 70 |     dtv_ins = delta_tv(ins_curve)
+ 71 |     dtv_total = dtv_del + dtv_ins
+ 72 |     result = {"auc_ins": auc_ins, "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total}
  73 | 
- 74 |     auc_ins = curve_auc(ins_curve, ins_ratios, "insertion")
- 75 |     dtv_del = delta_tv(del_curve)
- 76 |     dtv_ins = delta_tv(ins_curve)
- 77 |     dtv_total = dtv_del + dtv_ins
- 78 |     result = {"auc_ins": auc_ins, "dtv_del": dtv_del, "dtv_ins": dtv_ins, "dtv_total": dtv_total}
+ 74 |     for name, ratios in [("nominal", nominal_ratios), ("mask", mask_ratios), ("changed", changed_ratios)]:
+ 75 |         if ratios.ndim != 1 or len(ratios) != len(del_curve):
+ 76 |             raise ValueError(f"deletion_{name}: invalid axis shape")
+ 77 |         if not np.isfinite(ratios).all() or np.any((ratios < 0) | (ratios > 1)):
+ 78 |             raise ValueError(f"deletion_{name}: invalid axis values")
  79 | 
- 80 |     for name, ratios in [("nominal", nominal_ratios), ("mask", mask_ratios), ("changed", changed_ratios)]:
- 81 |         if ratios.ndim != 1 or len(ratios) != len(del_curve):
- 82 |             raise ValueError(f"deletion_{name}: invalid axis shape")
- 83 |         if not np.isfinite(ratios).all() or np.any((ratios < 0) | (ratios > 1)):
- 84 |             raise ValueError(f"deletion_{name}: invalid axis values")
- 85 | 
- 86 |         nonmonotonic = bool(np.any(np.diff(ratios) < -1e-10))
- 87 |         repeated = int(np.sum(np.abs(np.diff(ratios)) <= 1e-10))
- 88 |         result[f"deletion_axis_nonmonotonic_{name}"] = nonmonotonic
- 89 |         result[f"deletion_axis_repeated_{name}"] = repeated
- 90 |         if not nonmonotonic:
- 91 |             result[f"deletion_axis_score_conflicts_{name}"] = repeated_budget_score_conflicts(del_curve, ratios)
- 92 |         else:
- 93 |             result[f"deletion_axis_score_conflicts_{name}"] = 0
- 94 |         result[f"deletion_axis_start_{name}"] = float(ratios[0])
- 95 |         result[f"deletion_axis_end_{name}"] = float(ratios[-1])
- 96 |         result[f"deletion_axis_span_{name}"] = float(ratios[-1] - ratios[0])
- 97 | 
- 98 |         if nonmonotonic and name != "changed":
- 99 |             raise ValueError(f"deletion_{name}: primary axis must be non-decreasing")
-100 | 
-101 |         if nonmonotonic:
-102 |             result[f"auc_del_{name}"] = float("nan")
-103 |             result[f"auc_gap_{name}"] = float("nan")
-104 |             continue
-105 | 
-106 |         auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
-107 |         auc_gap = auc_ins - auc_del
-108 |         result[f"auc_del_{name}"] = auc_del
-109 |         result[f"auc_gap_{name}"] = auc_gap
-110 | 
-111 |     return result
-112 | 
-113 | def common_budget_auc(scores: np.ndarray, ratios: np.ndarray, common_end: float, tolerance: float = 1e-6) -> float:
-114 |     """Calculate normalized Deletion AUC on a shared observed mask-budget interval."""
-115 |     scores = np.asarray(scores, dtype=float)
-116 |     ratios = np.asarray(ratios, dtype=float)
-117 |     if scores.ndim != 1 or ratios.ndim != 1 or len(scores) != len(ratios) or len(scores) < 2:
-118 |         raise ValueError("Scores and ratios must be 1D arrays of equal length >= 2")
-119 |     if not np.isfinite(scores).all() or not np.isfinite(ratios).all():
-120 |         raise ValueError("Scores and ratios must be finite")
-121 |     if not np.isfinite(common_end) or not 0 < common_end <= 1:
-122 |         raise ValueError("common_end must be in (0, 1]")
-123 |     if not np.isfinite(tolerance) or tolerance < 0:
-124 |         raise ValueError("tolerance must be finite and non-negative")
-125 |     if np.any(np.diff(ratios) < 0):
-126 |         raise ValueError("Budget ratios must be non-decreasing")
-127 |     if ratios[0] != 0.0 or ratios[-1] < common_end:
-128 |         raise ValueError("Curve does not cover the requested common interval")
-129 |     if repeated_budget_score_conflicts(scores, ratios, tolerance=tolerance):
-130 |         raise ValueError("Repeated budgets have conflicting scores")
-131 | 
-132 |     unique = np.r_[True, np.diff(ratios) > 0]
-133 |     x = ratios[unique]
-134 |     y = scores[unique]
-135 |     inside = (x > 0) & (x < common_end)
-136 |     x_common = np.r_[0.0, x[inside], common_end]
-137 |     y_common = np.interp(x_common, x, y)
-138 |     return float(np.trapezoid(y_common, x_common) / common_end)
+ 80 |         nonmonotonic = bool(np.any(np.diff(ratios) < -1e-10))
+ 81 |         repeated = int(np.sum(np.abs(np.diff(ratios)) <= 1e-10))
+ 82 |         result[f"deletion_axis_nonmonotonic_{name}"] = nonmonotonic
+ 83 |         result[f"deletion_axis_repeated_{name}"] = repeated
+ 84 |         if not nonmonotonic:
+ 85 |             result[f"deletion_axis_score_conflicts_{name}"] = repeated_budget_score_conflicts(del_curve, ratios)
+ 86 |         else:
+ 87 |             result[f"deletion_axis_score_conflicts_{name}"] = 0
+ 88 |         result[f"deletion_axis_start_{name}"] = float(ratios[0])
+ 89 |         result[f"deletion_axis_end_{name}"] = float(ratios[-1])
+ 90 |         result[f"deletion_axis_span_{name}"] = float(ratios[-1] - ratios[0])
+ 91 | 
+ 92 |         if nonmonotonic and name != "changed":
+ 93 |             raise ValueError(f"deletion_{name}: primary axis must be non-decreasing")
+ 94 | 
+ 95 |         if nonmonotonic:
+ 96 |             result[f"auc_del_{name}"] = float("nan")
+ 97 |             result[f"auc_gap_{name}"] = float("nan")
+ 98 |             continue
+ 99 | 
+100 |         auc_del = curve_auc(del_curve, ratios, f"deletion_{name}")
+101 |         auc_gap = auc_ins - auc_del
+102 |         result[f"auc_del_{name}"] = auc_del
+103 |         result[f"auc_gap_{name}"] = auc_gap
+104 | 
+105 |     return result
+106 | 
+107 | def common_budget_auc(scores: np.ndarray, ratios: np.ndarray, common_end: float, tolerance: float = 1e-6) -> float:
+108 |     """Calculate normalized Deletion AUC on a shared observed mask-budget interval."""
+109 |     scores = np.asarray(scores, dtype=float)
+110 |     ratios = np.asarray(ratios, dtype=float)
+111 |     if scores.ndim != 1 or ratios.ndim != 1 or len(scores) != len(ratios) or len(scores) < 2:
+112 |         raise ValueError("Scores and ratios must be 1D arrays of equal length >= 2")
+113 |     if not np.isfinite(scores).all() or not np.isfinite(ratios).all():
+114 |         raise ValueError("Scores and ratios must be finite")
+115 |     if not np.isfinite(common_end) or not 0 < common_end <= 1:
+116 |         raise ValueError("common_end must be in (0, 1]")
+117 |     if not np.isfinite(tolerance) or tolerance < 0:
+118 |         raise ValueError("tolerance must be finite and non-negative")
+119 |     if np.any(np.diff(ratios) < 0):
+120 |         raise ValueError("Budget ratios must be non-decreasing")
+121 |     if ratios[0] != 0.0 or ratios[-1] < common_end:
+122 |         raise ValueError("Curve does not cover the requested common interval")
+123 |     if repeated_budget_score_conflicts(scores, ratios, tolerance=tolerance):
+124 |         raise ValueError("Repeated budgets have conflicting scores")
+125 | 
+126 |     unique = np.r_[True, np.diff(ratios) > 0]
+127 |     x = ratios[unique]
+128 |     y = scores[unique]
+129 |     inside = (x > 0) & (x < common_end)
+130 |     x_common = np.r_[0.0, x[inside], common_end]
+131 |     y_common = np.interp(x_common, x, y)
+132 |     return float(np.trapezoid(y_common, x_common) / common_end)
 
 ================================================================================
 PLIK: src/xai_eval/evaluation/ood.py
@@ -3146,10 +3138,13 @@ PLIK: src/xai_eval/perturbation/blur.py
  5 | 
  6 | def perturb(image: np.ndarray, mask: np.ndarray, kernel_size: int = 51, sigma: float = 50.0) -> np.ndarray:
  7 |     """Replace masked pixels with heavily blurred version."""
- 8 |     blurred = cv2.GaussianBlur(image, (kernel_size, kernel_size), sigma)
- 9 |     result = image.copy()
-10 |     result[mask == 255] = blurred[mask == 255]
-11 |     return result
+ 8 |     active = mask > 0
+ 9 |     if not np.any(active):
+10 |         return image.copy()
+11 |     blurred = cv2.GaussianBlur(image, (kernel_size, kernel_size), sigma)
+12 |     result = image.copy()
+13 |     result[active] = blurred[active]
+14 |     return result
 
 ================================================================================
 PLIK: src/xai_eval/perturbation/lama.py
@@ -3366,7 +3361,7 @@ PLIK: src/xai_eval/perturbation/zeros.py
 5 | def perturb(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
 6 |     """Replace masked pixels with zeros (black)."""
 7 |     result = image.copy()
-8 |     result[mask == 255] = 0
+8 |     result[mask > 0] = 0
 9 |     return result
 
 ================================================================================
@@ -3503,99 +3498,111 @@ PLIK: src/xai_eval/utils/io.py
  51 | def append_results_csv(rows: list[dict], path: str) -> None:
  52 |     if not rows:
  53 |         return
- 54 |     Path(path).parent.mkdir(parents=True, exist_ok=True)
- 55 |     fieldnames = list(rows[0].keys())
- 56 |     file_exists = Path(path).exists()
- 57 |     with open(path, "a", newline="") as f:
- 58 |         writer = csv.DictWriter(f, fieldnames=fieldnames)
- 59 |         if not file_exists:
- 60 |             writer.writeheader()
- 61 |         writer.writerows(rows)
- 62 | 
- 63 | 
- 64 | def load_completed_paths(run_dir: str) -> set:
- 65 |     checkpoint = Path(run_dir) / "completed_images.csv"
- 66 |     if not checkpoint.exists():
- 67 |         return set()
- 68 |     with open(checkpoint, newline="") as f:
- 69 |         reader = csv.DictReader(f)
- 70 |         return {row["img_path"] for row in reader}
- 71 | 
- 72 | 
- 73 | def update_checkpoint(run_dir: str, new_paths: list) -> None:
- 74 |     if not new_paths:
- 75 |         return
- 76 |     checkpoint = Path(run_dir) / "completed_images.csv"
- 77 |     file_exists = checkpoint.exists()
- 78 |     with open(checkpoint, "a", newline="") as f:
- 79 |         writer = csv.DictWriter(f, fieldnames=["img_path"])
- 80 |         if not file_exists:
- 81 |             writer.writeheader()
- 82 |         for p in new_paths:
- 83 |             writer.writerow({"img_path": p})
+ 54 |     target = Path(path)
+ 55 |     target.parent.mkdir(parents=True, exist_ok=True)
+ 56 |     fieldnames = list(rows[0].keys())
+ 57 |     if any(set(row) != set(fieldnames) for row in rows):
+ 58 |         raise ValueError("Inconsistent columns in input rows")
+ 59 | 
+ 60 |     file_exists = target.exists()
+ 61 |     if file_exists:
+ 62 |         with open(target, newline="", encoding="utf-8") as f:
+ 63 |             reader = csv.DictReader(f)
+ 64 |             existing_fields = reader.fieldnames or []
+ 65 |             if set(existing_fields) != set(fieldnames):
+ 66 |                 raise ValueError(f"CSV schema mismatch in {path}")
+ 67 |             fieldnames = existing_fields
+ 68 | 
+ 69 |     with open(target, "a", newline="", encoding="utf-8") as f:
+ 70 |         writer = csv.DictWriter(f, fieldnames=fieldnames)
+ 71 |         if not file_exists:
+ 72 |             writer.writeheader()
+ 73 |         writer.writerows(rows)
+ 74 | 
+ 75 | 
+ 76 | def load_completed_paths(run_dir: str) -> set:
+ 77 |     checkpoint = Path(run_dir) / "completed_images.csv"
+ 78 |     if not checkpoint.exists():
+ 79 |         return set()
+ 80 |     with open(checkpoint, newline="") as f:
+ 81 |         reader = csv.DictReader(f)
+ 82 |         return {row["img_path"] for row in reader}
+ 83 | 
  84 | 
- 85 | 
- 86 | def upsert_results_csv(rows: list[dict], path: str, key_fields: list[str]) -> None:
- 87 |     if not rows:
- 88 |         return
- 89 |     if not key_fields:
- 90 |         raise ValueError("key_fields cannot be empty")
- 91 |     target = Path(path)
- 92 |     target.parent.mkdir(parents=True, exist_ok=True)
- 93 |     fieldnames = list(rows[0].keys())
- 94 |     if any(set(row) != set(fieldnames) for row in rows):
- 95 |         raise ValueError("Inconsistent columns in input rows")
- 96 |     if any(key not in fieldnames for key in key_fields):
- 97 |         raise ValueError("Missing key fields in input rows")
- 98 | 
- 99 |     existing = []
-100 |     if target.exists():
-101 |         with open(target, newline="", encoding="utf-8") as f:
-102 |             reader = csv.DictReader(f)
-103 |             if set(reader.fieldnames or []) != set(fieldnames):
-104 |                 raise ValueError("CSV schema mismatch")
-105 |             existing = list(reader)
-106 | 
-107 |     def row_key(row):
-108 |         return tuple(str(row[key]) for key in key_fields)
-109 | 
-110 |     merged = {}
-111 |     for row in existing:
-112 |         merged[row_key(row)] = row
-113 |     for row in rows:
-114 |         merged[row_key(row)] = row
-115 | 
-116 |     temp_path = None
-117 |     try:
-118 |         with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False) as f:
-119 |             temp_path = f.name
-120 |             writer = csv.DictWriter(f, fieldnames=fieldnames)
-121 |             writer.writeheader()
-122 |             writer.writerows(merged.values())
-123 |             f.flush()
-124 |             os.fsync(f.fileno())
-125 |         os.replace(temp_path, target)
-126 |     finally:
-127 |         if temp_path and os.path.exists(temp_path):
-128 |             os.unlink(temp_path)
-129 | 
-130 | 
-131 | def load_completed_from_results(path: str, expected_values: list[str], group_field: str = "img_path", value_field: str = "fill_strategy") -> set[str]:
-132 |     if not Path(path).exists():
-133 |         return set()
-134 |     expected = set(expected_values)
-135 |     if not expected:
-136 |         return set()
-137 |     groups = {}
-138 |     with open(path, newline="", encoding="utf-8") as f:
-139 |         reader = csv.DictReader(f)
-140 |         required = {group_field, value_field}
-141 |         if not required.issubset(reader.fieldnames or []):
-142 |             raise ValueError(f"Missing required columns in {path}: {required}")
-143 |         for row in reader:
-144 |             key = row[group_field]
-145 |             groups.setdefault(key, set()).add(row[value_field])
-146 |     return {key for key, values in groups.items() if values == expected}
+ 85 | def update_checkpoint(run_dir: str, new_paths: list) -> None:
+ 86 |     if not new_paths:
+ 87 |         return
+ 88 |     checkpoint = Path(run_dir) / "completed_images.csv"
+ 89 |     file_exists = checkpoint.exists()
+ 90 |     with open(checkpoint, "a", newline="") as f:
+ 91 |         writer = csv.DictWriter(f, fieldnames=["img_path"])
+ 92 |         if not file_exists:
+ 93 |             writer.writeheader()
+ 94 |         for p in new_paths:
+ 95 |             writer.writerow({"img_path": p})
+ 96 | 
+ 97 | 
+ 98 | def upsert_results_csv(rows: list[dict], path: str, key_fields: list[str]) -> None:
+ 99 |     if not rows:
+100 |         return
+101 |     if not key_fields:
+102 |         raise ValueError("key_fields cannot be empty")
+103 |     target = Path(path)
+104 |     target.parent.mkdir(parents=True, exist_ok=True)
+105 |     fieldnames = list(rows[0].keys())
+106 |     if any(set(row) != set(fieldnames) for row in rows):
+107 |         raise ValueError("Inconsistent columns in input rows")
+108 |     if any(key not in fieldnames for key in key_fields):
+109 |         raise ValueError("Missing key fields in input rows")
+110 | 
+111 |     existing = []
+112 |     if target.exists():
+113 |         with open(target, newline="", encoding="utf-8") as f:
+114 |             reader = csv.DictReader(f)
+115 |             if set(reader.fieldnames or []) != set(fieldnames):
+116 |                 raise ValueError("CSV schema mismatch")
+117 |             existing = list(reader)
+118 | 
+119 |     def row_key(row):
+120 |         return tuple(str(row[key]) for key in key_fields)
+121 | 
+122 |     merged = {}
+123 |     for row in existing:
+124 |         merged[row_key(row)] = row
+125 |     for row in rows:
+126 |         merged[row_key(row)] = row
+127 | 
+128 |     temp_path = None
+129 |     try:
+130 |         with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False) as f:
+131 |             temp_path = f.name
+132 |             writer = csv.DictWriter(f, fieldnames=fieldnames)
+133 |             writer.writeheader()
+134 |             writer.writerows(merged.values())
+135 |             f.flush()
+136 |             os.fsync(f.fileno())
+137 |         os.replace(temp_path, target)
+138 |     finally:
+139 |         if temp_path and os.path.exists(temp_path):
+140 |             os.unlink(temp_path)
+141 | 
+142 | 
+143 | def load_completed_from_results(path: str, expected_values: list[str], group_field: str = "img_path", value_field: str = "fill_strategy") -> set[str]:
+144 |     if not Path(path).exists():
+145 |         return set()
+146 |     expected = set(expected_values)
+147 |     if not expected:
+148 |         return set()
+149 |     groups = {}
+150 |     with open(path, newline="", encoding="utf-8") as f:
+151 |         reader = csv.DictReader(f)
+152 |         required = {group_field, value_field}
+153 |         if not required.issubset(reader.fieldnames or []):
+154 |             raise ValueError(f"Missing required columns in {path}: {required}")
+155 |         for row in reader:
+156 |             key = row[group_field]
+157 |             groups.setdefault(key, set()).add(row[value_field])
+158 |     return {key for key, values in groups.items() if values == expected}
 
 ================================================================================
 PLIK: src/xai_eval/utils/lama.py

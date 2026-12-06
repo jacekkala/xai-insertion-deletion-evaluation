@@ -36,6 +36,7 @@ metrics:
 morph_lama:
   closing_kernel: 9
   dilation_kernel: 11
+  context_kernel: 9
   pre_blur: true
 
 ablation:
