@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 from src.xai_eval.evaluation.metrics import (
     curve_auc, delta_tv, compute_all_metrics,
-    compute_multi_axis_metrics, stability_penalized_faithfulness
+    compute_multi_axis_metrics, stability_penalized_faithfulness,
+    repeated_budget_score_conflicts, common_budget_auc
 )
 
 
@@ -123,3 +124,51 @@ def test_nonmonotonic_mask_axis_is_rejected():
     insertion = np.array([0.0, 0.5, 1.0])
     with pytest.raises(ValueError, match="primary axis must be non-decreasing"):
         compute_multi_axis_metrics(deletion, insertion, nominal, mask, nominal, nominal)
+
+def test_repeated_budget_identical_scores():
+    x = np.array([0.0, 0.5, 0.5, 1.0])
+    y = np.array([0.9, 0.5, 0.5, 0.1])
+    assert repeated_budget_score_conflicts(y, x) == 0
+
+def test_repeated_budget_different_scores():
+    x = np.array([0.0, 0.5, 0.5, 1.0])
+    y = np.array([0.9, 0.6, 0.4, 0.1])
+    assert repeated_budget_score_conflicts(y, x) == 1
+
+def test_repeated_budget_no_duplicates():
+    x = np.array([0.0, 0.25, 0.5, 1.0])
+    y = np.array([0.9, 0.7, 0.4, 0.1])
+    assert repeated_budget_score_conflicts(y, x) == 0
+
+def test_common_budget_auc_full_interval():
+    x = np.array([0.0, 0.5, 1.0])
+    y = np.array([1.0, 0.5, 0.0])
+    assert common_budget_auc(y, x, 1.0) == pytest.approx(0.5)
+
+def test_common_budget_auc_partial_interval():
+    x = np.array([0.0, 0.5, 1.0])
+    y = np.array([1.0, 0.5, 0.0])
+    assert common_budget_auc(y, x, 0.8) == pytest.approx(0.6)
+
+def test_common_budget_auc_identical_duplicates():
+    x = np.array([0.0, 0.5, 0.5, 1.0])
+    y = np.array([1.0, 0.5, 0.5, 0.0])
+    assert common_budget_auc(y, x, 1.0) == pytest.approx(0.5)
+
+def test_common_budget_auc_conflicting_duplicates():
+    x = np.array([0.0, 0.5, 0.5, 1.0])
+    y = np.array([1.0, 0.6, 0.4, 0.0])
+    with pytest.raises(ValueError, match="conflicting scores"):
+        common_budget_auc(y, x, 1.0)
+
+def test_common_budget_auc_nonmonotonic():
+    x = np.array([0.0, 0.8, 0.6, 1.0])
+    y = np.array([1.0, 0.5, 0.3, 0.0])
+    with pytest.raises(ValueError, match="non-decreasing"):
+        common_budget_auc(y, x, 1.0)
+
+def test_common_budget_auc_insufficient_coverage():
+    x = np.array([0.0, 0.4, 0.8])
+    y = np.array([1.0, 0.5, 0.1])
+    with pytest.raises(ValueError, match="does not cover"):
+        common_budget_auc(y, x, 1.0)

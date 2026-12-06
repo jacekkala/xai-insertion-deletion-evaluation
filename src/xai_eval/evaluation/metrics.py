@@ -58,6 +58,18 @@ def compute_all_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, del_ratios
         "spfs": stability_penalized_faithfulness(auc_gap, dtv_total, lam)
     }
 
+def repeated_budget_score_conflicts(scores: np.ndarray, ratios: np.ndarray, tolerance: float = 1e-6) -> int:
+    """Count adjacent equal-budget pairs with different confidence scores."""
+    scores = np.asarray(scores, dtype=float)
+    ratios = np.asarray(ratios, dtype=float)
+    _validate_curve(scores, ratios, "repeated_budget_check")
+    if not np.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("tolerance must be finite and non-negative")
+    repeated = np.abs(np.diff(ratios)) <= 1e-10
+    different = np.abs(np.diff(scores)) > tolerance
+    return int(np.sum(repeated & different))
+
+
 def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nominal_ratios: np.ndarray,
                                mask_ratios: np.ndarray, changed_ratios: np.ndarray, ins_ratios: np.ndarray,
                                lam: float = 1.0) -> dict:
@@ -85,6 +97,10 @@ def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nom
         repeated = int(np.sum(np.abs(np.diff(ratios)) <= 1e-10))
         result[f"deletion_axis_nonmonotonic_{name}"] = nonmonotonic
         result[f"deletion_axis_repeated_{name}"] = repeated
+        if not nonmonotonic:
+            result[f"deletion_axis_score_conflicts_{name}"] = repeated_budget_score_conflicts(del_curve, ratios)
+        else:
+            result[f"deletion_axis_score_conflicts_{name}"] = 0
         result[f"deletion_axis_start_{name}"] = float(ratios[0])
         result[f"deletion_axis_end_{name}"] = float(ratios[-1])
         result[f"deletion_axis_span_{name}"] = float(ratios[-1] - ratios[0])
@@ -105,3 +121,30 @@ def compute_multi_axis_metrics(del_curve: np.ndarray, ins_curve: np.ndarray, nom
         result[f"spfs_{name}"] = stability_penalized_faithfulness(auc_gap, dtv_total, lam)
 
     return result
+
+def common_budget_auc(scores: np.ndarray, ratios: np.ndarray, common_end: float, tolerance: float = 1e-6) -> float:
+    """Calculate normalized Deletion AUC on a shared observed mask-budget interval."""
+    scores = np.asarray(scores, dtype=float)
+    ratios = np.asarray(ratios, dtype=float)
+    if scores.ndim != 1 or ratios.ndim != 1 or len(scores) != len(ratios) or len(scores) < 2:
+        raise ValueError("Scores and ratios must be 1D arrays of equal length >= 2")
+    if not np.isfinite(scores).all() or not np.isfinite(ratios).all():
+        raise ValueError("Scores and ratios must be finite")
+    if not np.isfinite(common_end) or not 0 < common_end <= 1:
+        raise ValueError("common_end must be in (0, 1]")
+    if not np.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("tolerance must be finite and non-negative")
+    if np.any(np.diff(ratios) < 0):
+        raise ValueError("Budget ratios must be non-decreasing")
+    if ratios[0] != 0.0 or ratios[-1] < common_end:
+        raise ValueError("Curve does not cover the requested common interval")
+    if repeated_budget_score_conflicts(scores, ratios, tolerance=tolerance):
+        raise ValueError("Repeated budgets have conflicting scores")
+
+    unique = np.r_[True, np.diff(ratios) > 0]
+    x = ratios[unique]
+    y = scores[unique]
+    inside = (x > 0) & (x < common_end)
+    x_common = np.r_[0.0, x[inside], common_end]
+    y_common = np.interp(x_common, x, y)
+    return float(np.trapezoid(y_common, x_common) / common_end)
