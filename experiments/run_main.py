@@ -55,6 +55,7 @@ from src.xai_eval.utils.io import (
     update_checkpoint,
 )
 from src.xai_eval.utils.logging import setup_logger
+from src.xai_eval.utils.failures import FailureTracker
 
 from src.xai_eval.models import (
     load_model,
@@ -524,9 +525,9 @@ def run(
 
     metrics_cfg = cfg.get("metrics", {})
     morph_cfg = cfg.get("morph_lama", {})
-    
+
     ood_scorer = None
-    if metrics_cfg.get("ood", False):
+    if metrics_cfg.get("ood", False) and to_process > 0:
         ood_scorer = build_ood_scorer(cfg, model, preprocess, device, data_root, output_root, logger)
 
     residual_targets = (
@@ -620,6 +621,7 @@ def run(
         desc="Images",
     )
 
+    tracker = FailureTracker(total=to_process)
     successful_images = 0
     failed_images = 0
     skipped_images = 0
@@ -970,6 +972,7 @@ def run(
 
             completed.add(image_key)
             successful_images += 1
+            tracker.success()
 
             progress.set_postfix(
                 completed=successful_images,
@@ -1002,10 +1005,13 @@ def run(
 
             # Do not update completed_images.csv here.
             # Failed images must be retried after resume.
+            tracker.failure()
 
         finally:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+
+    tracker.finalize()
 
     logger.info(
         f"Done -> {results_path}"
