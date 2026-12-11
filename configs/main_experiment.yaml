@@ -43,7 +43,7 @@ metrics:
 
 ood:
   reference_split: train      # MUSI różnić się od dataset.split (walidowane)
-  n_reference_images: 2000    # stratyfikowane, ~200/klasę
+  n_reference_images: 200     # stratyfikowane, ~200/klasę
   cal_fraction: 0.2           # część referencji do kalibracji percentyli
   batch_size: 64
 
