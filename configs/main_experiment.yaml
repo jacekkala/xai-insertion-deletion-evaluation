@@ -5,7 +5,7 @@ experiment:
 dataset:
   name: imagenette
   split: val
-  n_images: 10
+  n_images: 80
   image_size: 224
   resize_size: 256
   correct_predictions_only: true
@@ -29,8 +29,10 @@ perturbation:
     - morph_lama
 
 evaluation:
-  steps: 5
-  use_effective_mask_ratio: false
+  steps: 11
+  area_matched: true
+  max_area_error: 0.02
+  use_effective_mask_ratio: true
   effective_ratio_type: mask
 
 metrics:
@@ -43,7 +45,7 @@ metrics:
 
 ood:
   reference_split: train      # MUSI różnić się od dataset.split (walidowane)
-  n_reference_images: 200     # stratyfikowane, ~200/klasę
+  n_reference_images: 1000    # stratyfikowane, ~200/klasę
   cal_fraction: 0.2           # część referencji do kalibracji percentyli
   batch_size: 64
 
